@@ -45,6 +45,18 @@ Pobrane/
 Pliki o nieznanym rozszerzeniu (albo bez rozszerzenia) trafiają do `Nieznane/`. Listę kategorii łatwo zmienić w
 [`sprzatacz/categories.py`](sprzatacz/categories.py).
 
+## 📥 Pobierz
+
+Gotowe wersje, bez instalowania Pythona ani Xcode, są w [Releases](https://github.com/SmileyyPK/sprzatacz/releases/latest) i na stronie [smileyypk.github.io](https://smileyypk.github.io):
+
+| System | Plik |
+|---|---|
+| macOS – Apple Silicon (M1 i nowsze) | [Sprzatacz-macOS-AppleSilicon.zip](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-macOS-AppleSilicon.zip) |
+| macOS – Intel | [Sprzatacz-macOS-Intel.zip](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-macOS-Intel.zip) |
+| Windows 10/11 | [Sprzatacz-Windows.exe](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-Windows.exe) |
+
+Aplikacje nie są podpisane płatnym certyfikatem Apple ani Microsoft, więc przy pierwszym uruchomieniu system zapyta o zgodę: na macOS **Ustawienia systemowe → Prywatność i ochrona → Otwórz mimo to**, na Windows **Więcej informacji → Uruchom mimo to**. Po dwukliku program najpierw pokazuje podgląd zmian i pyta o zgodę, zanim cokolwiek przeniesie lub usunie.
+
 ## 🚀 Szybki start
 
 ```bash
