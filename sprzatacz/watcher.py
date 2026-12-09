@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +39,10 @@ class DownloadsHandler(FileSystemEventHandler):
         # Interesują nas tylko pliki leżące bezpośrednio w obserwowanym folderze.
         if path.parent != self.root:
             return
+        # Każdy plik w osobnym wątku, żeby czekanie na jeden nie blokowało innych.
+        threading.Thread(target=self._process, args=(path,), daemon=True).start()
+
+    def _process(self, path: Path) -> None:
         if wait_until_stable(path):
             sort_file(path, self.root, self.dry_run)
 
