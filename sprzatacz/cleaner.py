@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import shutil
+import time
 from pathlib import Path
 from typing import Optional
 
-from .categories import CATEGORIES, PARTIAL_SUFFIXES, category_for
+from .categories import CATEGORIES, INSTALLERS, PARTIAL_SUFFIXES, category_for
 
 log = logging.getLogger("sprzatacz")
 
@@ -62,3 +63,23 @@ def sort_folder(root: Path, dry_run: bool = False) -> int:
         if sort_file(path, root, dry_run) is not None:
             moved += 1
     return moved
+
+
+def remove_old_installers(root: Path, max_age_days: int, dry_run: bool = False) -> int:
+    """Kasuje instalatory starsze niż max_age_days (liczone od daty modyfikacji)."""
+    folder = root / INSTALLERS
+    if not folder.is_dir():
+        return 0
+
+    cutoff = time.time() - max_age_days * 86400
+    removed = 0
+    for path in folder.iterdir():
+        if not path.is_file() or path.stat().st_mtime >= cutoff:
+            continue
+        if dry_run:
+            log.info("[dry-run] Usunięto by stary instalator %s", path.name)
+        else:
+            path.unlink()
+            log.info("Usunięto stary instalator %s", path.name)
+        removed += 1
+    return removed
