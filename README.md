@@ -19,7 +19,7 @@ kasuje stare instalatory i — jeśli chcesz — pilnuje porządku w tle.
 
 | | Funkcja | Opis |
 |---|---|---|
-| 📂 | **Sortowanie według typu** | PDF-y, zdjęcia, instalatory, archiwa, dokumenty, wideo i muzyka lądują we własnych podfolderach. |
+| 📂 | **Sortowanie według typu** | PDF-y, zdjęcia, instalatory, archiwa, dokumenty, wideo, muzyka i pliki Markdown lądują we własnych podfolderach. |
 | 🗑️ | **Kasowanie starych instalatorów** | Pliki `.dmg`, `.exe`, `.pkg`… starsze niż 30 dni (lub tyle, ile ustawisz) są usuwane. |
 | 👀 | **Tryb w tle** | Z biblioteką `watchdog` reaguje na każdy nowy plik i sprząta na bieżąco. |
 | ⏳ | **Cierpliwość przy pobieraniu** | Pomija `.crdownload`, `.part` itp. i czeka, aż plik przestanie rosnąć. |
@@ -36,7 +36,8 @@ Pobrane/
 ├── Archiwa/       .zip .rar .7z .tar .gz …
 ├── Dokumenty/     .docx .xlsx .pptx .txt .csv …
 ├── Wideo/         .mp4 .mkv .mov …
-└── Muzyka/        .mp3 .wav .flac …
+├── Muzyka/        .mp3 .wav .flac …
+└── MarkDown/      .md .markdown
 ```
 
 Pliki o nieznanym rozszerzeniu zostają tam, gdzie były. Listę kategorii łatwo zmienić w

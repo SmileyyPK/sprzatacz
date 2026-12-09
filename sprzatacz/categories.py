@@ -13,6 +13,7 @@ CATEGORIES: dict[str, set[str]] = {
     "Dokumenty": {".doc", ".docx", ".odt", ".txt", ".rtf", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx"},
     "Wideo": {".mp4", ".mkv", ".mov", ".avi", ".webm"},
     "Muzyka": {".mp3", ".wav", ".flac", ".ogg", ".m4a"},
+    "MarkDown": {".md", ".markdown"},
 }
 
 INSTALLERS = "Instalatory"

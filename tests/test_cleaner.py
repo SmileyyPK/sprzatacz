@@ -30,6 +30,7 @@ class CleanerTest(unittest.TestCase):
         self.assertEqual(category_for(Path("b.jpeg")), "Zdjecia")
         self.assertEqual(category_for(Path("c.dmg")), "Instalatory")
         self.assertEqual(category_for(Path("d.zip")), "Archiwa")
+        self.assertEqual(category_for(Path("notatki.md")), "MarkDown")
         self.assertIsNone(category_for(Path("e.xyz")))
 
     def test_sort_folder_moves_known_files(self) -> None:
