@@ -31,9 +31,10 @@ class CleanerTest(unittest.TestCase):
         self.assertEqual(category_for(Path("c.dmg")), "Instalatory")
         self.assertEqual(category_for(Path("d.zip")), "Archiwa")
         self.assertEqual(category_for(Path("notatki.md")), "MarkDown")
-        self.assertIsNone(category_for(Path("e.xyz")))
+        self.assertEqual(category_for(Path("e.xyz")), "Nieznane")
+        self.assertEqual(category_for(Path("bez_rozszerzenia")), "Nieznane")
 
-    def test_sort_folder_moves_known_files(self) -> None:
+    def test_sort_folder_moves_files(self) -> None:
         self.touch("faktura.pdf")
         self.touch("kot.png")
         self.touch("setup.exe")
@@ -41,12 +42,12 @@ class CleanerTest(unittest.TestCase):
         self.touch("dziwny.xyz")
         self.touch("film.mp4.crdownload")
 
-        self.assertEqual(sort_folder(self.root), 4)
+        self.assertEqual(sort_folder(self.root), 5)
         self.assertTrue((self.root / "PDF" / "faktura.pdf").exists())
         self.assertTrue((self.root / "Zdjecia" / "kot.png").exists())
         self.assertTrue((self.root / "Instalatory" / "setup.exe").exists())
         self.assertTrue((self.root / "Archiwa" / "paczka.zip").exists())
-        self.assertTrue((self.root / "dziwny.xyz").exists())
+        self.assertTrue((self.root / "Nieznane" / "dziwny.xyz").exists())
         self.assertTrue((self.root / "film.mp4.crdownload").exists())
 
     def test_name_conflict_gets_suffix(self) -> None:

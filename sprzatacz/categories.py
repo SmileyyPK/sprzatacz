@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
-
 CATEGORIES: dict[str, set[str]] = {
     "PDF": {".pdf"},
     "Zdjecia": {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".svg", ".tiff"},
@@ -17,15 +15,16 @@ CATEGORIES: dict[str, set[str]] = {
 }
 
 INSTALLERS = "Instalatory"
+UNKNOWN = "Nieznane"
 
 # Pliki, które przeglądarka jeszcze pobiera — nie ruszamy ich.
 PARTIAL_SUFFIXES = {".crdownload", ".part", ".download", ".tmp", ".partial"}
 
 
-def category_for(path: Path) -> Optional[str]:
-    """Zwraca nazwę podfolderu dla pliku albo None, jeśli typ jest nieznany."""
+def category_for(path: Path) -> str:
+    """Zwraca nazwę podfolderu dla pliku; nieznane typy trafiają do UNKNOWN."""
     suffix = path.suffix.lower()
     for name, extensions in CATEGORIES.items():
         if suffix in extensions:
             return name
-    return None
+    return UNKNOWN

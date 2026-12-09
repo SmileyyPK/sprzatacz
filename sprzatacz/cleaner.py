@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .categories import CATEGORIES, INSTALLERS, PARTIAL_SUFFIXES, category_for
+from .categories import CATEGORIES, INSTALLERS, PARTIAL_SUFFIXES, UNKNOWN, category_for
 
 log = logging.getLogger("sprzatacz")
 
@@ -39,8 +39,6 @@ def sort_file(path: Path, root: Path, dry_run: bool = False) -> Optional[Path]:
     if should_skip(path):
         return None
     category = category_for(path)
-    if category is None:
-        return None
 
     target_dir = root / category
     destination = unique_destination(target_dir / path.name)
@@ -58,7 +56,7 @@ def sort_folder(root: Path, dry_run: bool = False) -> int:
     """Sortuje wszystkie pliki leżące bezpośrednio w folderze. Zwraca ich liczbę."""
     moved = 0
     for path in sorted(root.iterdir()):
-        if path.name in CATEGORIES:
+        if path.name in CATEGORIES or path.name == UNKNOWN:
             continue
         if sort_file(path, root, dry_run) is not None:
             moved += 1

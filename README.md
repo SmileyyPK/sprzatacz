@@ -20,6 +20,7 @@ kasuje stare instalatory i — jeśli chcesz — pilnuje porządku w tle.
 | | Funkcja | Opis |
 |---|---|---|
 | 📂 | **Sortowanie według typu** | PDF-y, zdjęcia, instalatory, archiwa, dokumenty, wideo, muzyka i pliki Markdown lądują we własnych podfolderach. |
+| ❓ | **Folder na resztę** | Pliki o nieznanym typie trafiają do `Nieznane/` — w „Pobranych” nie zostaje nic luzem. |
 | 🗑️ | **Kasowanie starych instalatorów** | Pliki `.dmg`, `.exe`, `.pkg`… starsze niż 30 dni (lub tyle, ile ustawisz) są usuwane. |
 | 👀 | **Tryb w tle** | Z biblioteką `watchdog` reaguje na każdy nowy plik i sprząta na bieżąco. |
 | ⏳ | **Cierpliwość przy pobieraniu** | Pomija `.crdownload`, `.part` itp. i czeka, aż plik przestanie rosnąć. |
@@ -37,10 +38,11 @@ Pobrane/
 ├── Dokumenty/     .docx .xlsx .pptx .txt .csv …
 ├── Wideo/         .mp4 .mkv .mov …
 ├── Muzyka/        .mp3 .wav .flac …
-└── MarkDown/      .md .markdown
+├── MarkDown/      .md .markdown
+└── Nieznane/      wszystko inne
 ```
 
-Pliki o nieznanym rozszerzeniu zostają tam, gdzie były. Listę kategorii łatwo zmienić w
+Pliki o nieznanym rozszerzeniu (albo bez rozszerzenia) trafiają do `Nieznane/`. Listę kategorii łatwo zmienić w
 [`sprzatacz/categories.py`](sprzatacz/categories.py).
 
 ## 🚀 Szybki start
