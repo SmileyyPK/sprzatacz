@@ -127,3 +127,7 @@ python -m unittest -v
 
 Kasowanie instalatorów jest **nieodwracalne** (pliki nie trafiają do kosza).
 Przy pierwszym uruchomieniu użyj `--dry-run`.
+
+## 📄 Licencja
+
+MIT – możesz używać, zmieniać i rozpowszechniać ten kod, jeśli zostawisz informację o autorze. Pełna treść jest w pliku [LICENSE](LICENSE).
