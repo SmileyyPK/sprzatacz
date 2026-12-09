@@ -77,7 +77,7 @@ def remove_old_installers(root: Path, max_age_days: int, dry_run: bool = False) 
         if not path.is_file() or path.stat().st_mtime >= cutoff:
             continue
         if dry_run:
-            log.info("[dry-run] Usunięto by stary instalator %s", path.name)
+            log.info("[dry-run] Do usunięcia: stary instalator %s", path.name)
         else:
             path.unlink()
             log.info("Usunięto stary instalator %s", path.name)
