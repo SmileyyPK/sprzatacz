@@ -45,7 +45,7 @@ Pliki o nieznanym rozszerzeniu zostają tam, gdzie były. Listę kategorii łatw
 ## 🚀 Szybki start
 
 ```bash
-git clone https://github.com/<twoj-login>/sprzatacz.git
+git clone https://github.com/SmileyyPK/sprzatacz.git
 cd sprzatacz
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
