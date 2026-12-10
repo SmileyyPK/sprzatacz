@@ -1,8 +1,8 @@
-"""Plan sprzątania: co zostanie przeniesione, a co usunięte — do podglądu przed zgodą.
+"""Plan sprzątania: co zostanie przeniesione, a co trafi do kosza — do podglądu przed zgodą.
 
 Okno aplikacji najpierw liczy plan (niczego nie ruszając), pokazuje go, a po zgodzie
 wykonuje dokładnie ten plan — pliki, które od podglądu zniknęły albo się zmieniły, pomija.
-Reguły (kategorie, pomijanie plików, wiek instalatorów) pochodzą z cleaner.py.
+Plan może obejmować kilka folderów naraz (np. Pobrane i Pulpit).
 """
 
 from __future__ import annotations
@@ -12,25 +12,32 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional, Union
 
 from .categories import CATEGORIES, INSTALLERS, UNKNOWN, category_for
-from .cleaner import files_to_sort, installer_cutoff, is_old_installer, sort_file, unique_destination
+from .cleaner import (Options, destination_for, files_to_sort, installer_cutoff, is_old_installer, move_file,
+                      should_skip, unique_destination)
+from .duplicates import DuplicateFinder, same_content
+from .trash import move_to_trash
 
 log = logging.getLogger("sprzatacz")
 
 # Kolejność kategorii w podsumowaniu (jak w categories.py, „Nieznane” na końcu).
 CATEGORY_ORDER = [*CATEGORIES, UNKNOWN]
 
+INSTALLER = "installer"
+DUPLICATE = "duplicate"
+
 
 @dataclass(frozen=True)
 class Move:
-    """Plik leżący luzem, który trafi do podfolderu swojej kategorii."""
+    """Plik leżący luzem, który trafi do podfolderu (reguły albo kategorii)."""
 
     source: Path
-    category: str
+    category: str  # krótka nazwa celu do podsumowania: „PDF”, „Dokumenty/Faktury”…
     destination: Path  # przewidywana ścieżka; gdy nazwa jest zajęta, dostaje (1), (2)…
     size: int = 0
+    root: Optional[Path] = None
 
     @property
     def renamed(self) -> bool:
@@ -39,20 +46,31 @@ class Move:
 
 @dataclass(frozen=True)
 class Removal:
-    """Stary instalator do usunięcia (z Instalatory/ albo leżący jeszcze luzem)."""
+    """Plik do kosza: stary instalator albo duplikat innego pliku."""
 
     path: Path
     age_days: int
     size: int = 0
+    reason: str = INSTALLER
+    original: Optional[Path] = None  # dla duplikatu: plik, który zostaje
+    root: Optional[Path] = None
 
 
 @dataclass
 class Plan:
-    root: Path
-    max_age_days: Optional[int]  # None = nie usuwamy instalatorów
+    roots: list[Path]
+    options: Options = field(default_factory=Options)
     cutoff: Optional[float] = None
     moves: list[Move] = field(default_factory=list)
     removals: list[Removal] = field(default_factory=list)
+
+    @property
+    def root(self) -> Path:
+        return self.roots[0]
+
+    @property
+    def max_age_days(self) -> Optional[int]:
+        return self.options.max_age_days
 
     @property
     def is_empty(self) -> bool:
@@ -61,6 +79,14 @@ class Plan:
     def counts(self) -> dict[str, int]:
         """Liczba plików do przeniesienia w każdej kategorii (tylko niepuste)."""
         return count_by_category(self.moves)
+
+    @property
+    def installers(self) -> list[Removal]:
+        return [r for r in self.removals if r.reason == INSTALLER]
+
+    @property
+    def duplicates(self) -> list[Removal]:
+        return [r for r in self.removals if r.reason == DUPLICATE]
 
     @property
     def removal_bytes(self) -> int:
@@ -72,8 +98,9 @@ class Outcome:
     """Co faktycznie zrobiono."""
 
     moved: list[Move] = field(default_factory=list)  # z prawdziwą ścieżką docelową
-    removed: list[Removal] = field(default_factory=list)
+    removed: list[Removal] = field(default_factory=list)  # przeniesione do kosza
     skipped: list[tuple[Path, str]] = field(default_factory=list)  # (plik, powód)
+    created_dirs: list[Path] = field(default_factory=list)  # foldery utworzone przy przenoszeniu
     cancelled: bool = False
 
     def counts(self) -> dict[str, int]:
@@ -85,46 +112,92 @@ class Outcome:
 
 
 def count_by_category(moves: list[Move]) -> dict[str, int]:
-    """Ile plików trafia do każdej kategorii — w stałej kolejności, bez zer."""
-    counts = {name: 0 for name in CATEGORY_ORDER}
+    """Ile plików trafia do każdego celu — reguły najpierw, potem kategorie w stałej kolejności, bez zer."""
+    counts: dict[str, int] = {}
     for move in moves:
-        counts[move.category] = counts.get(move.category, 0) + 1
-    return {name: count for name, count in counts.items() if count}
+        if move.category not in CATEGORY_ORDER:
+            counts[move.category] = counts.get(move.category, 0) + 1
+    for name in CATEGORY_ORDER:
+        number = sum(1 for move in moves if move.category == name)
+        if number:
+            counts[name] = number
+    return counts
 
 
 def _age_days(mtime: float, now: float) -> int:
     return max(0, int((now - mtime) // 86400))
 
 
-def make_plan(root: Path, max_age_days: Optional[int] = 30) -> Plan:
-    """Liczy, co zrobiłoby sprzątanie (sort_folder + remove_old_installers), niczego nie ruszając.
+def _unique_roots(roots: Iterable[Path]) -> list[Path]:
+    result: list[Path] = []
+    for root in roots:
+        root = Path(root)
+        if root not in result:
+            result.append(root)
+    return result
 
-    Stary instalator leżący jeszcze luzem od razu trafia do usunięć: sort_folder przeniósłby
-    go do Instalatory/, a remove_old_installers zaraz potem by go skasował. Dzięki temu podgląd
-    pokazuje wszystko, co zniknie.
+
+def make_plan(
+    roots: Union[Path, Iterable[Path]],
+    options: Union[Options, int, None] = 30,
+    only: Optional[list[Path]] = None,
+) -> Plan:
+    """Liczy, co zrobiłoby sprzątanie, niczego nie ruszając.
+
+    `options` może być też liczbą dni (dawne wywołanie make_plan(folder, 30)) albo None (bez usuwania).
+    `only` ogranicza plan do podanych plików jednego folderu (pilnowanie w tle).
+
+    Stary instalator leżący jeszcze luzem od razu trafia do kosza: sortowanie przeniosłoby go
+    do Instalatory/, a usuwanie starych instalatorów zaraz potem by go wyrzuciło.
     """
-    now = time.time()
-    cutoff = installer_cutoff(max_age_days) if max_age_days is not None else None
-    plan = Plan(root, max_age_days, cutoff)
+    if not isinstance(options, Options):
+        options = Options(max_age_days=options)
+    roots = [roots] if isinstance(roots, Path) else _unique_roots(roots)
+    cutoff = installer_cutoff(options.max_age_days) if options.max_age_days is not None else None
+    plan = Plan(list(roots), options, cutoff)
     taken: set[Path] = set()
+    finder = DuplicateFinder() if options.duplicates else None
+    for root in plan.roots:
+        _plan_root(plan, root, only, taken, finder)
+    return plan
 
-    for path in files_to_sort(root):
+
+def _plan_root(plan: Plan, root: Path, only: Optional[list[Path]], taken: set[Path],
+               finder: Optional[DuplicateFinder]) -> None:
+    now = time.time()
+    loose = files_to_sort(root) if only is None else [p for p in only if p.parent == root and not should_skip(p)]
+    entries = []
+    for path in loose:
         stat = path.stat()
-        category = category_for(path)
-        if cutoff is not None and category == INSTALLERS and is_old_installer(path, cutoff):
-            plan.removals.append(Removal(path, _age_days(stat.st_mtime, now), stat.st_size))
+        if plan.cutoff is not None and category_for(path) == INSTALLERS and is_old_installer(path, plan.cutoff):
+            plan.removals.append(Removal(path, _age_days(stat.st_mtime, now), stat.st_size, root=root))
             continue
-        destination = unique_destination(root / category / path.name, taken)
+        folder, label = destination_for(path, root, plan.options)
+        entries.append((path, stat, folder, label))
+
+    duplicates: set[Path] = set()
+    if finder is not None:
+        # Najstarszy plik zostaje, późniejsze kopie (zwykle „nazwa (1).pdf”) idą do kosza.
+        for path, stat, folder, _ in sorted(entries, key=lambda e: (e[1].st_mtime, len(e[0].name), e[0].name)):
+            original = finder.original_of(path, stat.st_size, folder)
+            if original is not None:
+                duplicates.add(path)
+                plan.removals.append(Removal(path, _age_days(stat.st_mtime, now), stat.st_size, DUPLICATE,
+                                             original, root))
+
+    for path, stat, folder, label in entries:
+        if path in duplicates:
+            continue
+        destination = unique_destination(folder / path.name, taken)
         taken.add(destination)
-        plan.moves.append(Move(path, category, destination, stat.st_size))
+        plan.moves.append(Move(path, label, destination, stat.st_size, root))
 
     folder = root / INSTALLERS
-    if cutoff is not None and folder.is_dir():
+    if only is None and plan.cutoff is not None and folder.is_dir():
         for path in sorted(folder.iterdir()):
-            if is_old_installer(path, cutoff):
+            if is_old_installer(path, plan.cutoff):
                 stat = path.stat()
-                plan.removals.append(Removal(path, _age_days(stat.st_mtime, now), stat.st_size))
-    return plan
+                plan.removals.append(Removal(path, _age_days(stat.st_mtime, now), stat.st_size, root=root))
 
 
 def _reason(error: OSError) -> str:
@@ -135,6 +208,21 @@ def _reason(error: OSError) -> str:
     return error.strerror or str(error)
 
 
+def _still_valid(plan: Plan, removal: Removal) -> Optional[str]:
+    """None, gdy plik nadal można wyrzucić; w przeciwnym razie powód pominięcia."""
+    if not removal.path.exists():
+        return "plik zniknął"
+    if removal.reason == DUPLICATE:
+        if removal.original is None or not removal.original.is_file():
+            return "oryginał zniknął"
+        if not same_content(removal.path, removal.original):
+            return "plik zmienił się od podglądu"
+        return None
+    if plan.cutoff is None or not is_old_installer(removal.path, plan.cutoff):
+        return "plik zmienił się od podglądu"
+    return None
+
+
 def apply_plan(
     plan: Plan,
     progress: Optional[Callable[[int, int, Path], None]] = None,
@@ -142,9 +230,8 @@ def apply_plan(
 ) -> Outcome:
     """Wykonuje dokładnie to, co jest w planie — i nic więcej.
 
-    Najpierw przenosi pliki, potem usuwa stare instalatory (jak wersja w terminalu).
-    Instalator usuwamy tylko wtedy, gdy nadal istnieje i nadal jest stary; błąd przy jednym
-    pliku nie przerywa reszty. `stop` pozwala przerwać pracę po bieżącym pliku.
+    Najpierw kosz (duplikat porównuję z oryginałem, zanim ten zmieni miejsce), potem przenoszenie.
+    Błąd przy jednym pliku nie przerywa reszty. `stop` pozwala przerwać pracę po bieżącym pliku.
     """
     outcome = Outcome()
     total = len(plan.moves) + len(plan.removals)
@@ -156,6 +243,23 @@ def apply_plan(
         if progress is not None:
             progress(done, total, path)
 
+    for removal in plan.removals:
+        if stop is not None and stop.is_set():
+            outcome.cancelled = True
+            return outcome
+        try:
+            problem = _still_valid(plan, removal)
+            if problem:
+                outcome.skipped.append((removal.path, problem))
+            else:
+                move_to_trash(removal.path)
+                what = "duplikat" if removal.reason == DUPLICATE else "stary instalator"
+                log.info("Do kosza: %s %s", what, removal.path.name)
+                outcome.removed.append(removal)
+        except OSError as error:
+            outcome.skipped.append((removal.path, _reason(error)))
+        step(removal.path)
+
     for move in plan.moves:
         if stop is not None and stop.is_set():
             outcome.cancelled = True
@@ -163,31 +267,15 @@ def apply_plan(
         try:
             if not move.source.is_file():
                 outcome.skipped.append((move.source, "plik zniknął"))
+            elif should_skip(move.source):
+                outcome.skipped.append((move.source, "plik jest jeszcze pobierany"))
             else:
-                destination = sort_file(move.source, plan.root)
-                if destination is None:
-                    outcome.skipped.append((move.source, "plik jest jeszcze pobierany"))
-                else:
-                    outcome.moved.append(replace(move, destination=destination))
+                destination, created = move_file(move.source, move.destination)
+                outcome.created_dirs.extend(created)
+                outcome.moved.append(replace(move, destination=destination))
+                log.info("Przeniesiono %s -> %s/", move.source.name, move.category)
         except OSError as error:
             outcome.skipped.append((move.source, _reason(error)))
         step(move.source)
-
-    for removal in plan.removals:
-        if stop is not None and stop.is_set():
-            outcome.cancelled = True
-            return outcome
-        try:
-            if not removal.path.exists():
-                outcome.skipped.append((removal.path, "plik zniknął"))
-            elif plan.cutoff is None or not is_old_installer(removal.path, plan.cutoff):
-                outcome.skipped.append((removal.path, "plik zmienił się od podglądu"))
-            else:
-                removal.path.unlink()
-                log.info("Usunięto stary instalator %s", removal.path.name)
-                outcome.removed.append(removal)
-        except OSError as error:
-            outcome.skipped.append((removal.path, _reason(error)))
-        step(removal.path)
 
     return outcome

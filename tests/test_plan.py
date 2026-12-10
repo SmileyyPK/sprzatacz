@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sprzatacz.cleaner import old_installers, remove_old_installers, sort_folder
 from sprzatacz.plan import apply_plan, make_plan
+from tests.helpers import FakeTrash
 
 
 class PlanTest(unittest.TestCase):
@@ -15,8 +16,10 @@ class PlanTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "Pobrane"
         self.root.mkdir()
+        self.trash = FakeTrash(Path(self._tmp.name) / "Kosz").start()
 
     def tearDown(self) -> None:
+        self.trash.stop()
         self._tmp.cleanup()
 
     def touch(self, relative: str, age_days: float = 0, root: Path = None) -> Path:
@@ -107,6 +110,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(outcome.moved), 6)
         self.assertEqual(outcome.skipped, [])
         self.assertTrue((self.root / "PDF" / "plan (1).pdf").exists())
+        self.assertIn("Zoom.pkg", self.trash.names)  # do kosza, nie skasowane na zawsze
 
     def test_apply_does_only_what_was_previewed(self) -> None:
         self.touch("faktura.pdf")

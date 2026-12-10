@@ -1,4 +1,8 @@
-"""Tryb działania w tle — reaguje na nowe pliki dzięki bibliotece watchdog."""
+"""Tryb działania w tle — reaguje na nowe pliki dzięki bibliotece watchdog.
+
+Te same zasady co przy zwykłym sprzątaniu (reguły, Rok/Miesiąc, duplikaty do kosza),
+tylko liczone dla każdego nowego pliku osobno. Może pilnować kilku folderów naraz.
+"""
 
 from __future__ import annotations
 
@@ -6,12 +10,16 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Iterable, Optional, Union
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
-from .cleaner import remove_old_installers, sort_file, sort_folder
+from .cleaner import Options, remove_old_installers
+from .plan import Plan, apply_plan, make_plan
+
+if TYPE_CHECKING:
+    from .history import History
 
 log = logging.getLogger("sprzatacz")
 
@@ -30,11 +38,29 @@ def wait_until_stable(path: Path, checks: int = 3, interval: float = 1.0) -> boo
     return True
 
 
+def _options(options: Union[Options, int, None]) -> Options:
+    return options if isinstance(options, Options) else Options(max_age_days=options)
+
+
+def _roots(roots: Union[Path, Iterable[Path]]) -> list[Path]:
+    return [roots] if isinstance(roots, Path) else list(roots)
+
+
+def _log_plan(plan: Plan) -> None:
+    for move in plan.moves:
+        log.info("[dry-run] %s -> %s/", move.source.name, move.category)
+    for removal in plan.removals:
+        log.info("[dry-run] Do kosza: %s", removal.path.name)
+
+
 class DownloadsHandler(FileSystemEventHandler):
-    def __init__(self, root: Path, dry_run: bool = False, stop: Optional[threading.Event] = None) -> None:
+    def __init__(self, root: Path, dry_run: bool = False, stop: Optional[threading.Event] = None,
+                 options: Union[Options, int, None] = None) -> None:
         self.root = root
         self.dry_run = dry_run
         self.stop = stop  # po zatrzymaniu nie ruszamy już plików, które jeszcze czekały
+        # Nowy plik nigdy nie jest starym instalatorem — tu liczą się reguły i duplikaty.
+        self.options = _options(options)
 
     def _handle(self, raw_path: str) -> None:
         path = Path(raw_path)
@@ -45,8 +71,17 @@ class DownloadsHandler(FileSystemEventHandler):
         threading.Thread(target=self._process, args=(path,), daemon=True).start()
 
     def _process(self, path: Path) -> None:
-        if wait_until_stable(path) and not (self.stop is not None and self.stop.is_set()):
-            sort_file(path, self.root, self.dry_run)
+        if not wait_until_stable(path) or (self.stop is not None and self.stop.is_set()):
+            return
+        try:
+            plan = make_plan(self.root, self.options, only=[path])
+        except OSError as error:
+            log.error("Nie udało się sprawdzić %s: %s", path.name, error)
+            return
+        if self.dry_run:
+            _log_plan(plan)
+        else:
+            apply_plan(plan)
 
     def on_created(self, event: FileSystemEvent) -> None:
         if not event.is_directory:
@@ -59,27 +94,39 @@ class DownloadsHandler(FileSystemEventHandler):
 
 
 def watch(
-    root: Path,
-    max_age_days: Optional[int],
+    roots: Union[Path, Iterable[Path]],
+    options: Union[Options, int, None],
     dry_run: bool = False,
     cleanup_every: int = 3600,
     stop: Optional[threading.Event] = None,
+    history: Optional["History"] = None,
 ) -> None:
-    """Sprząta od razu, a potem obserwuje folder aż do Ctrl+C (albo do ustawienia `stop`).
+    """Sprząta od razu, a potem obserwuje foldery aż do Ctrl+C (albo do ustawienia `stop`).
 
-    max_age_days=None oznacza: tylko sortuj, nie kasuj instalatorów.
+    `options` może być liczbą dni albo None (tylko sortuj, nie wyrzucaj instalatorów).
+    Gdy podano `history`, pierwsze sprzątanie trafia do dziennika (da się je cofnąć).
     """
-    sort_folder(root, dry_run)
-    if max_age_days is not None:
-        remove_old_installers(root, max_age_days, dry_run)
+    roots = _roots(roots)
+    options = _options(options)
+    plan = make_plan(roots, options)
+    if dry_run:
+        _log_plan(plan)
+    elif not plan.is_empty:
+        outcome = apply_plan(plan, stop=stop)
+        if history is not None:
+            from .history import Record
+
+            history.add(Record.from_outcome(outcome))
 
     observer = Observer()
-    observer.schedule(DownloadsHandler(root, dry_run, stop), str(root), recursive=False)
+    for root in roots:
+        observer.schedule(DownloadsHandler(root, dry_run, stop, options), str(root), recursive=False)
     observer.start()
+    where = ", ".join(str(root) for root in roots)
     if stop is None:
-        log.info("Obserwuję %s (Ctrl+C aby zakończyć)", root)
+        log.info("Obserwuję %s (Ctrl+C aby zakończyć)", where)
     else:
-        log.info("Obserwuję %s", root)
+        log.info("Obserwuję %s", where)
 
     try:
         last_cleanup = time.monotonic()
@@ -88,8 +135,12 @@ def watch(
                 time.sleep(1)
             elif stop.wait(1):
                 break
-            if max_age_days is not None and time.monotonic() - last_cleanup >= cleanup_every:
-                remove_old_installers(root, max_age_days, dry_run)
+            if options.max_age_days is not None and time.monotonic() - last_cleanup >= cleanup_every:
+                for root in roots:
+                    try:
+                        remove_old_installers(root, options.max_age_days, dry_run)
+                    except OSError as error:
+                        log.error("Nie udało się wyrzucić instalatorów z %s: %s", root, error)
                 last_cleanup = time.monotonic()
     except KeyboardInterrupt:
         log.info("Kończę pracę.")
@@ -101,17 +152,20 @@ def watch(
 class BackgroundWatcher:
     """watch() w osobnym wątku — dla okna aplikacji. stop() kończy obserwację."""
 
-    def __init__(self, root: Path, max_age_days: Optional[int], cleanup_every: int = 3600) -> None:
-        self.root = root
-        self.max_age_days = max_age_days
+    def __init__(self, roots: Union[Path, Iterable[Path]], options: Union[Options, int, None],
+                 cleanup_every: int = 3600, history: Optional["History"] = None) -> None:
+        self.roots = _roots(roots)
+        self.options = _options(options)
         self.cleanup_every = cleanup_every
+        self.history = history
         self.error: Optional[BaseException] = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="sprzatacz-watch", daemon=True)
 
     def _run(self) -> None:
         try:
-            watch(self.root, self.max_age_days, cleanup_every=self.cleanup_every, stop=self._stop)
+            watch(self.roots, self.options, cleanup_every=self.cleanup_every, stop=self._stop,
+                  history=self.history)
         except Exception as error:  # np. folder zniknął — okno pokaże komunikat
             self.error = error
             log.error("Pilnowanie przerwane: %s", error)

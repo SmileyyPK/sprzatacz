@@ -5,7 +5,10 @@ import time
 import unittest
 from pathlib import Path
 
+from sprzatacz.cleaner import Options
+from sprzatacz.rules import Rule
 from sprzatacz.watcher import BackgroundWatcher, watch
+from tests.helpers import FakeTrash
 
 
 def wait_for(condition, timeout: float = 5.0) -> bool:
@@ -52,6 +55,26 @@ class WatcherTest(unittest.TestCase):
         self.assertFalse(watcher.running)
         self.assertIsNone(watcher.error)
         self.assertTrue(old.exists())
+
+    def test_watches_several_folders_with_rules_and_duplicates(self) -> None:
+        downloads, desktop = self.root / "Pobrane", self.root / "Pulpit"
+        downloads.mkdir()
+        desktop.mkdir()
+        (downloads / "PDF").mkdir()
+        (downloads / "PDF" / "plan.pdf").write_text("treść")
+        trash = FakeTrash(self.root / "Kosz").start()
+        options = Options(max_age_days=None, rules=(Rule(".stl", "Druk 3D"),), duplicates=True)
+        watcher = BackgroundWatcher([downloads, desktop], options)
+        watcher.start()
+        try:
+            time.sleep(0.5)  # obserwator musi już działać, zanim pojawią się nowe pliki
+            (desktop / "benchy.stl").write_text("model")
+            (downloads / "plan (1).pdf").write_text("treść")
+            self.assertTrue(wait_for(lambda: (desktop / "Druk 3D" / "benchy.stl").exists(), timeout=12))
+            self.assertTrue(wait_for(lambda: trash.names == ["plan (1).pdf"], timeout=12))
+        finally:
+            watcher.stop()
+            trash.stop()
 
 
 if __name__ == "__main__":

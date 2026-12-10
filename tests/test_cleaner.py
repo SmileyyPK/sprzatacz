@@ -6,14 +6,18 @@ from pathlib import Path
 
 from sprzatacz.categories import category_for
 from sprzatacz.cleaner import remove_old_installers, sort_folder, unique_destination
+from tests.helpers import FakeTrash
 
 
 class CleanerTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name) / "Pobrane"
+        self.root.mkdir()
+        self.trash = FakeTrash(Path(self._tmp.name) / "Kosz").start()
 
     def tearDown(self) -> None:
+        self.trash.stop()
         self._tmp.cleanup()
 
     def touch(self, relative: str, age_days: float = 0) -> Path:
@@ -71,6 +75,7 @@ class CleanerTest(unittest.TestCase):
         self.assertEqual(remove_old_installers(self.root, 30), 1)
         self.assertFalse((self.root / "Instalatory" / "stary.dmg").exists())
         self.assertTrue((self.root / "Instalatory" / "nowy.dmg").exists())
+        self.assertEqual(self.trash.names, ["stary.dmg"])  # w koszu, da się odzyskać
 
 
 if __name__ == "__main__":
