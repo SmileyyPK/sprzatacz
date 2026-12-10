@@ -36,7 +36,7 @@
 | **Posprzątaj** | Po potwierdzeniu Sprzątacz wykonuje dokładnie to, co było w podglądzie. |
 
 Nic nie znika przypadkiem: zawsze najpierw jest podgląd, a pliki o zajętej nazwie dostają `(1)`, `(2)`…
-Sprzątacz działa bez internetu.
+Sprzątanie działa bez internetu.
 
 ## Spis treści
 
@@ -64,6 +64,7 @@ Sprzątacz działa bez internetu.
 | ⏳ | **Cierpliwość przy pobieraniu** | Pomija `.crdownload`, `.part` i podobne, i czeka, aż plik przestanie rosnąć. |
 | 🔁 | **Bez nadpisywania** | Gdy nazwa jest zajęta, dokleja `(1)`, `(2)`… |
 | 🧪 | **Najpierw podgląd** | Okno pokazuje, co zostanie przeniesione i usunięte, i pyta o zgodę. W terminalu jest `--dry-run`. |
+| 🔔 | **Powiadomienie o aktualizacji** | Przy starcie sprawdza na GitHubie, czy jest nowa wersja, i pokazuje pasek z przyciskiem **Pobierz**. Kliknij numer wersji w stopce, by sprawdzić od razu. |
 | 🌑 | **Czarno-czerwony wygląd** | Jak na stronie [smileyypk.github.io](https://smileyypk.github.io). |
 
 ## Jak wygląda porządek
@@ -153,7 +154,10 @@ albo `Sprzatacz-Windows.exe --dry-run`), a `--terminal` uruchamia tryb w termina
 - ⚠️ **Kasowanie instalatorów jest nieodwracalne** (pliki nie trafiają do kosza). Dlatego okno zawsze najpierw
   pokazuje podgląd, a w terminalu przy pierwszym uruchomieniu warto użyć `--dry-run`.
 - 🔁 **Nic nie jest nadpisywane:** zajęta nazwa dostaje numer.
-- 🌐 **Zero połączeń sieciowych.** Sprzątacz rusza tylko pliki w wybranym folderze (bez podfolderów).
+- 📁 **Tylko wybrany folder.** Sprzątacz rusza tylko pliki leżące w nim luzem (bez podfolderów).
+- 🌐 **Jedno połączenie: sprawdzenie aktualizacji.** Zapytanie do `api.github.com` o najnowsze wydanie, bez
+  żadnych danych o Twoich plikach. Bez internetu wszystko działa normalnie. Automatyczne sprawdzanie wyłączysz
+  zmienną środowiskową `SMILEYY_NO_UPDATE_CHECK=1`.
 
 ## Budowanie ze źródeł
 
@@ -183,6 +187,7 @@ sprzatacz/
 ├── cleaner.py      // sortowanie i kasowanie instalatorów
 ├── plan.py         // podgląd (plan) i wykonanie dokładnie tego planu
 ├── watcher.py      // tryb w tle (watchdog)
+├── updates.py      // sprawdzanie aktualizacji (GitHub Releases)
 ├── gui/            // okno aplikacji (customtkinter)
 └── assets/         // czcionki Space Grotesk i JetBrains Mono (OFL), ikony
 ```
@@ -194,6 +199,10 @@ ją jako podgląd, a **Posprzątaj** wykonuje dokładnie tę listę i pomija pli
 
 **Tryb w tle.** `watchdog` (`Observer` i `FileSystemEventHandler`) dostaje zdarzenie o nowym pliku. Sprzątacz
 czeka, aż plik przestanie rosnąć, i dopiero wtedy go przenosi.
+
+**Aktualizacje.** `updates.py` w osobnym wątku pobiera `releases/latest` z API GitHuba, porównuje numer wersji
+z tagiem, z którego zbudowano aplikację, i wybiera plik dla Twojego systemu. Uruchomiony ze źródeł Sprzątacz
+sprawdza aktualizacje tylko po kliknięciu numeru wersji.
 
 **Okno.** Ciężka praca dzieje się w osobnym wątku, a wyniki wracają do okna (customtkinter) przez kolejkę.
 
