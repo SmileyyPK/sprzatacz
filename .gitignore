@@ -7,3 +7,4 @@ venv/
 *.log
 build/
 dist/
+sprzatacz/_build_version.py

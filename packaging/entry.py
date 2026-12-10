@@ -87,6 +87,11 @@ def smoke_test() -> None:
 
         import sprzatacz.gui.app  # noqa: F401
         import sprzatacz.watcher  # noqa: F401
+        import sprzatacz.updates  # noqa: F401
+        import certifi
+
+        if not os.path.exists(certifi.where()):
+            raise RuntimeError("Brak certyfikatów certifi (sprawdzanie aktualizacji)")
         from sprzatacz.gui.style import ASSETS
         from sprzatacz.gui.tk_fonts import FONT_DIR, load_fonts
 
