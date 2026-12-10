@@ -40,32 +40,41 @@ def ask(prompt: str) -> str:
 
 
 def interactive() -> None:
-    from sprzatacz.cleaner import remove_old_installers, sort_folder
+    from dataclasses import replace
+
+    from sprzatacz.history import History, Record
+    from sprzatacz.plan import apply_plan, make_plan
+    from sprzatacz.settings import Settings
 
     logging.basicConfig(level=logging.INFO, format="   %(message)s", stream=sys.stdout)
     print("=" * 56)
     print("  🧹 Sprzątacz – porządek w folderze Pobrane")
     print("=" * 56)
+    settings = Settings.load()  # reguły, duplikaty i zdjęcia według daty jak w oknie aplikacji
     default = Path.home() / "Downloads"
     answer = ask(f"\nFolder do sprzątania [Enter = {default}]: ").strip('"').strip("'")
     root = Path(answer).expanduser() if answer else default
     if not root.is_dir():
         print(f"Folder nie istnieje: {root}")
         return
-    days_text = ask("Po ilu dniach usuwać stare instalatory? [Enter = 30]: ")
+    days_text = ask("Po ilu dniach wyrzucać stare instalatory do kosza? [Enter = 30]: ")
     days = int(days_text) if days_text.isdigit() else 30
+    options = replace(settings.options(), max_age_days=days)
 
     print("\nPodgląd – na razie niczego nie zmieniam:\n")
-    moved = sort_folder(root, dry_run=True)
-    removed = remove_old_installers(root, days, dry_run=True)
-    if not moved and not removed:
+    plan = make_plan(root, options)
+    for move in plan.moves:
+        print(f"   {move.source.name} -> {move.category}/")
+    for removal in plan.removals:
+        print(f"   {removal.path.name} -> kosz")
+    if plan.is_empty:
         print("\nNic do zrobienia – folder jest już w porządku ✨")
     else:
-        print(f"\nDo przeniesienia: {moved}, do usunięcia (instalatory > {days} dni): {removed}")
+        print(f"\nDo przeniesienia: {len(plan.moves)}, do kosza: {len(plan.removals)}")
         if ask("Posprzątać teraz? [t/N]: ").lower() in YES:
-            sort_folder(root)
-            remove_old_installers(root, days)
-            print("\nGotowe! ✅")
+            outcome = apply_plan(plan)
+            History().add(Record.from_outcome(outcome))
+            print("\nGotowe! ✅  Cofnięcie: przycisk „Cofnij” w oknie albo `Sprzatacz --undo`.")
         else:
             print("Anulowano – nic nie zostało zmienione.")
 
@@ -73,7 +82,7 @@ def interactive() -> None:
         from sprzatacz.watcher import watch
 
         print("Działam w tle. Zamknij okno albo wciśnij Ctrl+C, żeby zakończyć.")
-        watch(root, days)
+        watch(root, options)
 
 
 def smoke_test() -> None:
@@ -88,6 +97,7 @@ def smoke_test() -> None:
         import sprzatacz.gui.app  # noqa: F401
         import sprzatacz.watcher  # noqa: F401
         import sprzatacz.updates  # noqa: F401
+        from send2trash import send2trash  # noqa: F401  # kosz zamiast trwałego kasowania
         import certifi
 
         if not os.path.exists(certifi.where()):
