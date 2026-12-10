@@ -14,13 +14,14 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog
 from typing import Optional
 
 import customtkinter as ctk
 
-from .. import __version__
+from .. import APP_NAME, REPO, __version__, updates
 from ..categories import INSTALLERS
 from ..plan import Move, Outcome, Plan, Removal, apply_plan, make_plan
 from ..watcher import BackgroundWatcher
@@ -34,6 +35,7 @@ MOD_LABEL = "⌘" if IS_MAC else "Ctrl+"
 DAY_CHOICES = (7, 14, 30, 90)
 MAX_ROWS = 150  # dłuższej listy nie rysujemy w całości — podsumowanie i tak liczy wszystko
 NAME_LIMIT = 54
+UPDATE_EVERY_MS = 24 * 60 * 60 * 1000  # przy pilnowaniu w tle okno bywa otwarte całymi dniami
 
 log = logging.getLogger("sprzatacz")
 
@@ -164,6 +166,8 @@ class App(ctk.CTk):
         self.showing_result = False
         self._refresh_job: Optional[str] = None
         self._last_refresh = 0.0
+        self._update_release: Optional[updates.Release] = None
+        self._update_skipped = ""
 
         self._log_handler = _QueueLogHandler(self.events)
         log.setLevel(logging.INFO)
@@ -179,11 +183,14 @@ class App(ctk.CTk):
         self.bind("<FocusIn>", self._on_focus, add="+")
         if IS_MAC:
             self.createcommand("tk::mac::Quit", self.close)  # ⌘Q też zatrzymuje pilnowanie
+        if updates.auto_check_allowed():
+            self.after(3000, self._check_updates)
 
     # ---------- budowa okna ----------
 
     def _build(self) -> None:
         self._build_header()
+        self._build_update_bar()
         tk.Frame(self, bg=st.LINE, height=1).pack(fill="x")
         self._build_footer()
         self._build_actions()
@@ -205,6 +212,22 @@ class App(ctk.CTk):
         st.label(title, "Sprzątacz", 24, st.TEXT, bold=True).pack(side="left")
         st.label(title, ".", 24, st.RED, bold=True).pack(side="left")
         st.label(head, "NIC NIE ZNIKA BEZ TWOJEJ ZGODY", 11, st.DIM, mono_font=True).pack(side="right")
+
+    def _build_update_bar(self) -> None:
+        """Pasek „nowa wersja”: pokazywany dopiero, gdy GitHub ma nowsze wydanie."""
+        self._update_host = tk.Frame(self, bg=st.BG)
+        self._update_host.pack(fill="x", padx=30)
+        self.update_bar = ctk.CTkFrame(self._update_host, fg_color=st.RED_SOFT, border_width=1,
+                                       border_color=st.RED_LINE, corner_radius=12, bg_color=st.BG)
+        self.update_text = ctk.CTkLabel(self.update_bar, text="", font=st.ctk_font(13, bold=True),
+                                        text_color=st.TEXT, anchor="w")
+        self.update_text.pack(side="left", padx=(16, 6), pady=8)
+        ctk.CTkButton(self.update_bar, text="Później", command=self._skip_update, width=72, height=28,
+                      corner_radius=14, fg_color="transparent", hover_color=st.PANEL2, text_color=st.MUTED,
+                      font=st.ctk_font(12, bold=True)).pack(side="right", padx=(0, 10))
+        ctk.CTkButton(self.update_bar, text="Pobierz", command=self._download_update, width=82, height=28,
+                      corner_radius=14, fg_color=st.RED, hover_color=st.RED_HOVER, text_color=st.INK,
+                      font=st.ctk_font(12, bold=True)).pack(side="right", padx=(0, 4))
 
     def _build_folder(self, parent: tk.Frame) -> None:
         section, _ = st.section_label(parent, "01", "FOLDER")
@@ -282,10 +305,57 @@ class App(ctk.CTk):
         tk.Frame(foot, bg=st.LINE, height=1).pack(fill="x")
         inner = tk.Frame(foot, bg=st.BG2)
         inner.pack(fill="x", padx=30, pady=9)
-        st.label(inner, f"v{__version__}  ·  {MOD_LABEL}R odśwież  ·  {MOD_LABEL}O folder", 11, st.DIM,
+        # numer wersji: kliknięcie sprawdza aktualizacje
+        self.version_label = st.label(inner, f"v{__version__}", 11, st.DIM, st.BG2, mono_font=True, cursor="hand2")
+        self.version_label.pack(side="left")
+        self.version_label.bind("<Button-1>", lambda _e: self._check_updates(manual=True))
+        self.version_label.bind("<Enter>", lambda _e: self.version_label.configure(fg=st.RED))
+        self.version_label.bind("<Leave>", lambda _e: self.version_label.configure(fg=st.DIM))
+        st.label(inner, f"  ·  {MOD_LABEL}R odśwież  ·  {MOD_LABEL}O folder", 11, st.DIM,
                  st.BG2, mono_font=True).pack(side="left")
-        st.label(inner, "offline · usunięte pliki nie trafiają do kosza", 11, st.DIM, st.BG2,
+        st.label(inner, "usunięte pliki nie trafiają do kosza", 11, st.DIM, st.BG2,
                  mono_font=True).pack(side="right")
+
+    # ---------- aktualizacje ----------
+
+    def _check_updates(self, manual: bool = False) -> None:
+        """Pyta GitHuba w tle; wynik odbiera pętla okna (tkinter nie lubi innych wątków)."""
+        if manual:
+            self.version_label.configure(text="sprawdzam…")
+        box: list = []
+        updates.check_in_background(REPO, APP_NAME, __version__, lambda found, error: box.append((found, error)))
+
+        def poll() -> None:
+            if not box:
+                self.after(300, poll)
+                return
+            found, error = box[0]
+            if found and (manual or found.version != self._update_skipped):
+                self._show_update(found)
+            if manual:
+                self.version_label.configure(text=f"v{__version__}")
+                if not found:
+                    self._set_status(error or f"masz najnowszą wersję ({__version__})")
+            else:
+                self.after(UPDATE_EVERY_MS, self._check_updates)
+
+        self.after(300, poll)
+
+    def _show_update(self, release: updates.Release) -> None:
+        self._update_release = release
+        self.update_text.configure(text=f"Nowa wersja {release.version} jest gotowa")
+        if not self.update_bar.winfo_ismapped():
+            self.update_bar.pack(fill="x", pady=(0, 14))
+
+    def _download_update(self) -> None:
+        if self._update_release:
+            webbrowser.open(self._update_release.download_url)
+        self.update_bar.pack_forget()
+
+    def _skip_update(self) -> None:
+        if self._update_release:
+            self._update_skipped = self._update_release.version
+        self.update_bar.pack_forget()
 
     # ---------- drobne elementy ----------
 
