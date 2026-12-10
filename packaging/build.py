@@ -28,7 +28,7 @@ WINDOWED = True           # okno aplikacji; tryb w terminalu: `Sprzatacz --termi
 MENU_BAR_APP = False      # macOS: bez ikony w Docku, tylko w pasku menu
 # Czcionki, ikony i motyw customtkintera muszą trafić do paczki (ścieżki bezwzględne, bo --specpath build).
 _ASSETS = Path(__file__).resolve().parent.parent / "sprzatacz" / "assets"
-EXTRA_ARGS = ['--collect-data', 'customtkinter',
+EXTRA_ARGS = ['--collect-data', 'customtkinter', '--collect-submodules', 'send2trash',
               '--add-data', f'{_ASSETS}{os.pathsep}sprzatacz/assets']
 MAC_ARGS = ['--hidden-import', 'watchdog.observers.fsevents']
 WIN_ARGS = ['--hidden-import', 'watchdog.observers.read_directory_changes']
