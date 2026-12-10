@@ -1,18 +1,35 @@
 """Punkt startowy wersji do pobrania (PyInstaller).
 
+Bez argumentów (dwuklik) otwiera okno aplikacji: podgląd zmian, zgoda i dopiero wtedy sprzątanie.
 Z argumentami działa jak `python -m sprzatacz ...` (np. `Sprzatacz --dry-run`).
-Bez argumentów, czyli po dwukliku, najpierw pokazuje podgląd zmian i pyta o zgodę,
+`Sprzatacz --terminal` uruchamia dawny tryb w terminalu: podgląd i pytanie o zgodę,
 żeby nic nie zostało przeniesione ani usunięte przez przypadek.
 """
 import logging
 import os
 import sys
+import traceback
 from pathlib import Path
 
-from sprzatacz.__main__ import main
-from sprzatacz.cleaner import remove_old_installers, sort_folder
-
 YES = ("t", "tak", "y", "yes")
+
+
+def ensure_console(new: bool = False) -> None:
+    """Okienkowy .exe na Windowsie nie ma konsoli — podłącza ją dla trybów tekstowych.
+
+    Najpierw próbuje okna, z którego uruchomiono program (cmd/PowerShell), a gdy go nie ma
+    (albo `new=True`, bo tryb pyta o odpowiedzi) — otwiera nowe okno konsoli.
+    """
+    if sys.platform != "win32" or sys.stdout is not None:
+        return
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    if new or not kernel32.AttachConsole(-1):  # -1 = ATTACH_PARENT_PROCESS
+        kernel32.AllocConsole()
+    sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    sys.stdin = open("CONIN$", "r", encoding="utf-8")
 
 
 def ask(prompt: str) -> str:
@@ -23,6 +40,8 @@ def ask(prompt: str) -> str:
 
 
 def interactive() -> None:
+    from sprzatacz.cleaner import remove_old_installers, sort_folder
+
     logging.basicConfig(level=logging.INFO, format="   %(message)s", stream=sys.stdout)
     print("=" * 56)
     print("  🧹 Sprzątacz – porządek w folderze Pobrane")
@@ -57,19 +76,53 @@ def interactive() -> None:
         watch(root, days)
 
 
-if os.environ.get("SMOKE_TEST"):  # CI: czy spakowana aplikacja ma wszystkie moduły
-    from watchdog.observers import Observer
+def smoke_test() -> None:
+    """CI: czy spakowana aplikacja ma wszystkie moduły, czcionki i ikony (bez otwierania okna)."""
+    ensure_console()
+    try:
+        import tkinter
 
-    import sprzatacz.watcher  # noqa: F401
+        import customtkinter
+        from watchdog.observers import Observer
 
-    print("watchdog:", type(Observer()).__name__)
+        import sprzatacz.gui.app  # noqa: F401
+        import sprzatacz.watcher  # noqa: F401
+        from sprzatacz.gui.style import ASSETS
+        from sprzatacz.gui.tk_fonts import FONT_DIR, load_fonts
+
+        fonts = sorted(FONT_DIR.glob("*.ttf"))
+        missing = [name for name in ("icon-32.png", "icon-64.png", "icon.ico") if not (ASSETS / name).is_file()]
+        if len(fonts) < 4 or missing:
+            raise SystemExit(f"Brak plików w paczce: czcionki={len(fonts)}, ikony={missing}")
+        print("Tcl/Tk", tkinter.Tcl().eval("info patchlevel"), "· customtkinter", customtkinter.__version__)
+        print("watchdog:", type(Observer()).__name__)
+        print("czcionki:", ", ".join(f.name for f in fonts), "· zarejestrowane:", load_fonts())
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)
     sys.exit(0)
 
-if len(sys.argv) > 1:
-    main()
-else:
+
+# macOS przy starcie z Findera mógł kiedyś dopisywać -psn_…; to nie są nasze argumenty.
+args = [arg for arg in sys.argv[1:] if not arg.startswith("-psn_")]
+
+if os.environ.get("SMOKE_TEST"):
+    smoke_test()
+
+if "--terminal" in args:
+    ensure_console(new=True)
     try:
         interactive()
     except KeyboardInterrupt:
         pass
     ask("\nWciśnij Enter, żeby zamknąć…")
+elif args:
+    ensure_console()
+    from sprzatacz.__main__ import main
+
+    sys.argv = [sys.argv[0], *args]
+    main()
+else:
+    from sprzatacz.gui import run
+
+    run()

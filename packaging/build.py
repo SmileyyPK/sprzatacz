@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,12 +24,19 @@ from pathlib import Path
 APP_NAME = "Sprzatacz"
 ENTRY = "packaging/entry.py"
 BUNDLE_ID = "pl.smileyy.sprzatacz"
-WINDOWED = False          # False = program konsolowy (okno terminala)
+WINDOWED = True           # okno aplikacji; tryb w terminalu: `Sprzatacz --terminal`
 MENU_BAR_APP = False      # macOS: bez ikony w Docku, tylko w pasku menu
-EXTRA_ARGS = []
+# Czcionki, ikony i motyw customtkintera muszą trafić do paczki (ścieżki bezwzględne, bo --specpath build).
+_ASSETS = Path(__file__).resolve().parent.parent / "sprzatacz" / "assets"
+EXTRA_ARGS = ['--collect-data', 'customtkinter',
+              '--add-data', f'{_ASSETS}{os.pathsep}sprzatacz/assets']
 MAC_ARGS = ['--hidden-import', 'watchdog.observers.fsevents']
 WIN_ARGS = ['--hidden-import', 'watchdog.observers.read_directory_changes']
-MAC_PLIST = {}
+MAC_PLIST = {
+    "NSDownloadsFolderUsageDescription": "Sprzątacz porządkuje pliki w folderze Pobrane.",
+    "NSDesktopFolderUsageDescription": "Sprzątacz porządkuje pliki w wybranym folderze.",
+    "NSDocumentsFolderUsageDescription": "Sprzątacz porządkuje pliki w wybranym folderze.",
+}
 # -----------------------------------------------------------------------------
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,7 +48,10 @@ IS_WIN = sys.platform == "win32"
 
 def version() -> str:
     ref = os.environ.get("GITHUB_REF_NAME", "")
-    return ref[1:] if ref.startswith("v") else "1.0.0"
+    if ref.startswith("v"):
+        return ref[1:]
+    match = re.search(r'__version__ = "([^"]+)"', (ROOT / "sprzatacz" / "__init__.py").read_text("utf-8"))
+    return match.group(1) if match else "1.0.0"
 
 
 def default_platform() -> str:
