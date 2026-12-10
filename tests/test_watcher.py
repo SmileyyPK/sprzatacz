@@ -38,10 +38,10 @@ class WatcherTest(unittest.TestCase):
         self.assertFalse(thread.is_alive())
 
     def test_background_watcher_sorts_and_stops(self) -> None:
-        (self.root / "faktura.pdf").write_text("x")
+        (self.root / "faktura.pdf").write_text("x", encoding="utf-8")
         old = self.root / "Instalatory" / "stary.dmg"
         old.parent.mkdir()
-        old.write_text("x")
+        old.write_text("x", encoding="utf-8")
         past = time.time() - 100 * 86400
         os.utime(old, (past, past))
 
@@ -61,15 +61,15 @@ class WatcherTest(unittest.TestCase):
         downloads.mkdir()
         desktop.mkdir()
         (downloads / "PDF").mkdir()
-        (downloads / "PDF" / "plan.pdf").write_text("treść")
+        (downloads / "PDF" / "plan.pdf").write_text("treść", encoding="utf-8")
         trash = FakeTrash(self.root / "Kosz").start()
         options = Options(max_age_days=None, rules=(Rule(".stl", "Druk 3D"),), duplicates=True)
         watcher = BackgroundWatcher([downloads, desktop], options)
         watcher.start()
         try:
             time.sleep(0.5)  # obserwator musi już działać, zanim pojawią się nowe pliki
-            (desktop / "benchy.stl").write_text("model")
-            (downloads / "plan (1).pdf").write_text("treść")
+            (desktop / "benchy.stl").write_text("model", encoding="utf-8")
+            (downloads / "plan (1).pdf").write_text("treść", encoding="utf-8")
             self.assertTrue(wait_for(lambda: (desktop / "Druk 3D" / "benchy.stl").exists(), timeout=12))
             self.assertTrue(wait_for(lambda: trash.names == ["plan (1).pdf"], timeout=12))
         finally:

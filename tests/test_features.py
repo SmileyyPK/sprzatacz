@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
     def touch(self, relative: str, text: str = "x", age_days: float = 0, root: Path = None) -> Path:
         path = (root or self.root) / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         if age_days:
             past = time.time() - age_days * 86400
             os.utime(path, (past, past))
@@ -170,7 +170,7 @@ class DuplicatesTest(Base):
         self.touch("plan.pdf", "treść", age_days=1)
         copy = self.touch("plan (1).pdf", "treść")
         plan = make_plan(self.root, Options(duplicates=True))
-        copy.write_text("TREŚĆ")  # ten sam rozmiar, inna treść
+        copy.write_text("TREŚĆ", encoding="utf-8")  # ten sam rozmiar, inna treść
         outcome = apply_plan(plan)
         self.assertEqual(self.trash.items, [])
         self.assertEqual(outcome.skipped, [(copy, "plik zmienił się od podglądu")])
@@ -252,7 +252,7 @@ class UndoTest(Base):
         records = self.history.records()
         self.assertEqual(len(records), 20)
         self.assertEqual(records[-1].when, 24.0)
-        self.history.path.write_text("zepsuty json")
+        self.history.path.write_text("zepsuty json", encoding="utf-8")
         self.assertIsNone(self.history.last())
 
 
