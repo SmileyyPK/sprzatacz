@@ -1,7 +1,8 @@
-"""Okno aplikacji: podgląd zmian, zgoda, sprzątanie i pilnowanie folderu w tle.
+"""Okno aplikacji: podgląd zmian, zgoda, sprzątanie, cofanie i pilnowanie folderów w tle.
 
 Zasada jak w wersji terminalowej: najpierw podgląd (niczego nie zmienia), potem pytanie
-o zgodę i dopiero wtedy przenoszenie/usuwanie — dokładnie tego, co było w podglądzie.
+o zgodę i dopiero wtedy przenoszenie/kosz — dokładnie tego, co było w podglądzie.
+Każde sprzątanie trafia do dziennika, więc przycisk „Cofnij” odwraca je jednym kliknięciem.
 """
 
 from __future__ import annotations
@@ -23,16 +24,18 @@ import customtkinter as ctk
 
 from .. import APP_NAME, REPO, __version__, updates
 from ..categories import INSTALLERS
-from ..plan import Move, Outcome, Plan, Removal, apply_plan, make_plan
+from ..history import History, Record, UndoOutcome, undo
+from ..plan import DUPLICATE, Move, Outcome, Plan, Removal, apply_plan, make_plan
+from ..rules import Rule, RuleError, make_rule
+from ..settings import DAY_CHOICES, Settings
 from ..watcher import BackgroundWatcher
 from . import style as st
-from .texts import badge, count, display_path, files, human_size, shorten
+from .texts import badge, count, display_path, files, human_size, plural, relative_folder, shorten
 from .tk_fonts import load_fonts
 
 IS_MAC = sys.platform == "darwin"
 MOD_KEY = "Command" if IS_MAC else "Control"  # nazwa modyfikatora w tkinterze
 MOD_LABEL = "⌘" if IS_MAC else "Ctrl+"
-DAY_CHOICES = (7, 14, 30, 90)
 MAX_ROWS = 150  # dłuższej listy nie rysujemy w całości — podsumowanie i tak liczy wszystko
 NAME_LIMIT = 54
 UPDATE_EVERY_MS = 24 * 60 * 60 * 1000  # przy pilnowaniu w tle okno bywa otwarte całymi dniami
@@ -87,7 +90,7 @@ class ConfirmDialog(ctk.CTkToplevel):
             row = tk.Frame(body, bg=st.BG)
             row.pack(fill="x", pady=4)
             danger = kind == "remove"
-            mark = {"move": "→", "remove": "×", "watch": "↻"}.get(kind, "·")
+            mark = {"move": "→", "remove": "×", "watch": "↻", "undo": "↶", "trash": "⌫"}.get(kind, "·")
             ctk.CTkLabel(row, text=mark, width=30, height=30, corner_radius=9,
                          fg_color=st.RED_SOFT if danger else st.ICON_BG,
                          text_color=st.RED if danger else st.MUTED,
@@ -140,22 +143,159 @@ class ConfirmDialog(ctk.CTkToplevel):
         return dialog.result
 
 
+class RulesDialog(ctk.CTkToplevel):
+    """Własne reguły: wzorzec nazwy → folder. ask() zwraca nową listę albo None (Anuluj)."""
+
+    def __init__(self, parent: ctk.CTk, rules: list[Rule]) -> None:
+        super().__init__(parent, fg_color=st.BG)
+        self.rules = list(rules)
+        self.result: Optional[list[Rule]] = None
+        self.withdraw()
+        self.title("Sprzątacz · reguły")
+        self.resizable(False, False)
+        self.transient(parent)
+        st.prepare_window(self)
+
+        body = tk.Frame(self, bg=st.BG)
+        body.pack(fill="both", expand=True, padx=30, pady=(26, 24))
+        tk.Frame(body, bg=st.RED, width=28, height=2).pack(anchor="w", pady=(0, 9))
+        st.label(body, "PRZED ZWYKŁYMI KATEGORIAMI", 11, st.DIM, mono_font=True).pack(anchor="w")
+        heading = tk.Frame(body, bg=st.BG)
+        heading.pack(anchor="w", pady=(8, 6))
+        st.label(heading, "Własne reguły", 26, st.TEXT, bold=True).pack(side="left")
+        st.label(heading, ".", 26, st.RED, bold=True).pack(side="left")
+        st.label(body, "Plik pasujący do wzorca trafi do wybranego folderu. Wygrywa pierwsza pasująca reguła.",
+                 12, st.MUTED, wraplength=500, justify="left").pack(anchor="w", pady=(0, 14))
+
+        self.list = st.card(body)
+        self.list.pack(fill="x")
+
+        add = tk.Frame(body, bg=st.BG)
+        add.pack(fill="x", pady=(14, 0))
+        self.pattern = st.entry(add, "faktura*.pdf", width=196)
+        self.pattern.pack(side="left")
+        st.label(add, "→", 16, st.RED, bold=True, mono_font=True).pack(side="left", padx=10)
+        self.target = st.entry(add, "Dokumenty/Faktury", width=196)
+        self.target.pack(side="left")
+        st.primary_button(add, "Dodaj", self._add, width=84, height=36).pack(side="right")
+        self.error = st.label(body, "", 12, st.ERROR, anchor="w", justify="left", wraplength=500)
+        self.error.pack(fill="x", pady=(8, 0))
+        st.label(body, "Wzorzec: * to dowolny ciąg znaków, samo „.stl” to rozszerzenie, a samo słowo to "
+                       "fragment nazwy. Folder liczę od sprzątanego folderu; pełna ścieżka (np. "
+                       "~/Documents/Faktury) też działa.", 11, st.DIM, wraplength=500,
+                 justify="left").pack(anchor="w", pady=(6, 0))
+
+        buttons = tk.Frame(body, bg=st.BG)
+        buttons.pack(fill="x", pady=(22, 0))
+        st.primary_button(buttons, "Zapisz", lambda: self._close(True), width=120, height=40).pack(side="right")
+        st.ghost_button(buttons, "Anuluj", lambda: self._close(False), width=100, height=40,
+                        size=14).pack(side="right", padx=(0, 10))
+
+        self._render()
+        for field in (self.pattern, self.target):
+            field.bind("<Return>", lambda _e: self._add())
+        self.bind("<Escape>", lambda _e: self._close(False))
+        self.protocol("WM_DELETE_WINDOW", lambda: self._close(False))
+
+        self.update_idletasks()
+        width, height = self.winfo_reqwidth(), self.winfo_reqheight()
+        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_rooty() + max(60, (parent.winfo_height() - height) // 3)
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.after(30, self._grab)
+        self.after(60, self.pattern.focus_set)
+
+    def _render(self) -> None:
+        for child in self.list.winfo_children():
+            child.destroy()
+        inner = tk.Frame(self.list, bg=st.PANEL)
+        inner.pack(fill="x", padx=14, pady=10)
+        if not self.rules:
+            st.label(inner, "Brak reguł — dodaj pierwszą poniżej.", 13, st.DIM, st.PANEL,
+                     anchor="w").pack(fill="x", pady=6)
+            return
+        for index, rule in enumerate(self.rules):
+            row = tk.Frame(inner, bg=st.PANEL)
+            row.pack(fill="x", pady=2)
+            st.label(row, f"{index + 1:>2}", 11, st.RED, st.PANEL, mono_font=True).pack(side="left", padx=(0, 10))
+            st.label(row, shorten(rule.pattern, 24), 13, st.TEXT, st.PANEL, bold=True,
+                     mono_font=True).pack(side="left")
+            st.label(row, "  →  ", 13, st.DIM, st.PANEL, mono_font=True).pack(side="left")
+            st.label(row, shorten(rule.target, 30), 13, st.MUTED, st.PANEL, mono_font=True).pack(side="left")
+            st.ghost_button(row, "×", lambda i=index: self._remove(i), width=30, height=26, size=13,
+                            bg=st.PANEL).pack(side="right")
+
+    def _add(self) -> None:
+        try:
+            rule = make_rule(self.pattern.get(), self.target.get())
+        except RuleError as error:
+            self.error.configure(text=str(error))
+            return
+        if rule in self.rules:
+            self.error.configure(text="Taka reguła już jest.")
+            return
+        self.rules.append(rule)
+        self.error.configure(text="")
+        self.pattern.delete(0, "end")
+        self.target.delete(0, "end")
+        self._render()
+        self.pattern.focus_set()
+
+    def _remove(self, index: int) -> None:
+        del self.rules[index]
+        self._render()
+
+    def _grab(self) -> None:
+        try:
+            self.grab_set()
+        except tk.TclError:
+            self.after(30, self._grab)
+
+    def _close(self, save: bool) -> None:
+        if save and (self.pattern.get().strip() or self.target.get().strip()):
+            self._add()  # wpisana, ale niedodana reguła — dodaj albo pokaż błąd
+            if self.error.cget("text"):
+                return
+        self.result = self.rules if save else None
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.destroy()
+
+    @classmethod
+    def ask(cls, parent: ctk.CTk, rules: list[Rule]) -> Optional[list[Rule]]:
+        dialog = cls(parent, rules)
+        parent.wait_window(dialog)
+        return dialog.result
+
+
 class App(ctk.CTk):
-    def __init__(self, folder: Path, days: int = 30) -> None:
+    def __init__(self, folder: Optional[Path] = None, settings: Optional[Settings] = None,
+                 history: Optional[History] = None) -> None:
         super().__init__(fg_color=st.BG)
         st.init_scaling(self)
         st.prepare_window(self)
         self.title("Sprzątacz")
-        self.geometry("760x800")
-        self.minsize(660, 640)
+        self.geometry("780x860")
+        self.minsize(680, 720)
         if not getattr(sys, "frozen", False) and IS_MAC:
             # Uruchomienie ze źródeł: ikona w Docku zamiast piórka Tk (w .app robi to paczka).
             self._dock_icon = tk.PhotoImage(file=str(st.ASSETS / "icon-256.png"))
             self.iconphoto(True, self._dock_icon)
 
-        self.root_dir = folder.expanduser().resolve()
-        self.days = days if days in DAY_CHOICES else 30
-        self.delete_var = tk.BooleanVar(value=True)
+        self.settings = settings if settings is not None else Settings.load()
+        if folder is not None:
+            self.settings.folders = [str(folder)]
+        self.history = history if history is not None else History()
+        self.roots = [path.expanduser().resolve() for path in self.settings.folder_paths()]
+        self.days = self.settings.days if self.settings.days in DAY_CHOICES else 30
+        self.delete_var = tk.BooleanVar(value=self.settings.delete_installers)
+        self.duplicates_var = tk.BooleanVar(value=self.settings.duplicates)
+        self.photos_var = tk.BooleanVar(value=self.settings.photos_by_date)
         self.watch_var = tk.BooleanVar(value=False)
         self.plan: Optional[Plan] = None
         self.watcher: Optional[BackgroundWatcher] = None
@@ -179,7 +319,8 @@ class App(ctk.CTk):
 
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind(f"<{MOD_KEY}-r>", lambda _e: self.refresh())
-        self.bind(f"<{MOD_KEY}-o>", lambda _e: self.choose_folder())
+        self.bind(f"<{MOD_KEY}-o>", lambda _e: self.add_folder())
+        self.bind(f"<{MOD_KEY}-z>", lambda _e: self.ask_undo())
         self.bind("<FocusIn>", self._on_focus, add="+")
         if IS_MAC:
             self.createcommand("tk::mac::Quit", self.close)  # ⌘Q też zatrzymuje pilnowanie
@@ -198,8 +339,8 @@ class App(ctk.CTk):
 
         body = tk.Frame(self, bg=st.BG)
         body.pack(fill="both", expand=True, padx=30, pady=(20, 18))
-        self._build_folder(body)
-        self._build_installers(body)
+        self._build_folders(body)
+        self._build_options(body)
         self._build_preview(body)
 
     def _build_header(self) -> None:
@@ -229,25 +370,27 @@ class App(ctk.CTk):
                       corner_radius=14, fg_color=st.RED, hover_color=st.RED_HOVER, text_color=st.INK,
                       font=st.ctk_font(12, bold=True)).pack(side="right", padx=(0, 4))
 
-    def _build_folder(self, parent: tk.Frame) -> None:
-        section, _ = st.section_label(parent, "01", "FOLDER")
+    def _build_folders(self, parent: tk.Frame) -> None:
+        section, _ = st.section_label(parent, "01", "FOLDERY")
         section.pack(fill="x")
         box = st.card(parent)
         box.pack(fill="x", pady=(10, 18))
         inner = tk.Frame(box, bg=st.PANEL)
         inner.pack(fill="x", padx=18, pady=13)
-        self.change_button = st.ghost_button(inner, "Zmień…", self.choose_folder, width=98, bg=st.PANEL)
-        self.change_button.pack(side="right")
-        texts = tk.Frame(inner, bg=st.PANEL)
-        texts.pack(side="left", fill="x", expand=True)
-        self.folder_label = st.label(texts, "", 14, st.TEXT, st.PANEL, mono_font=True, anchor="w")
-        self.folder_label.pack(fill="x")
-        st.label(texts, "Porządkuję pliki leżące luzem — podfoldery zostają nietknięte.", 12, st.DIM,
-                 st.PANEL, anchor="w").pack(fill="x", pady=(4, 0))
-        self._show_folder()
+        self.folder_rows = tk.Frame(inner, bg=st.PANEL)
+        self.folder_rows.pack(fill="x")
+        bottom = tk.Frame(inner, bg=st.PANEL)
+        bottom.pack(fill="x", pady=(8, 0))
+        self.add_button = st.ghost_button(bottom, "Dodaj folder…", self.add_folder, width=124, height=30,
+                                          size=12, bg=st.PANEL)
+        self.add_button.pack(side="right")
+        st.label(bottom, "Porządkuję pliki leżące luzem — podfoldery zostają nietknięte.", 12, st.DIM,
+                 st.PANEL, anchor="w").pack(side="left", fill="x")
+        self.remove_buttons: list[ctk.CTkButton] = []
+        self._show_folders()
 
-    def _build_installers(self, parent: tk.Frame) -> None:
-        section, _ = st.section_label(parent, "02", "STARE INSTALATORY")
+    def _build_options(self, parent: tk.Frame) -> None:
+        section, _ = st.section_label(parent, "02", "ZASADY")
         section.pack(fill="x")
         box = st.card(parent)
         box.pack(fill="x", pady=(10, 18))
@@ -256,17 +399,27 @@ class App(ctk.CTk):
 
         row = tk.Frame(inner, bg=st.PANEL)
         row.pack(fill="x")
-        self.delete_switch = st.switch(row, "Usuwaj starsze niż", self.delete_var, self._on_delete_toggle,
+        self.delete_switch = st.switch(row, "Instalatory do kosza po", self.delete_var, self._on_delete_toggle,
                                        bg=st.PANEL)
         self.delete_switch.pack(side="left")
         self.days_picker = st.Segmented(row, DAY_CHOICES, self.days, self._on_days, bg=st.PANEL)
         self.days_picker.pack(side="left", padx=(14, 0))
-        self.days_unit = st.label(row, "dni", 14, st.TEXT, st.PANEL, bold=True)
+        self.days_unit = st.label(row, "dniach", 14, st.TEXT, st.PANEL, bold=True)
         self.days_unit.pack(side="left", padx=(10, 0))
 
-        self.installers_note = st.label(inner, "", 12, st.DIM, st.PANEL, anchor="w", justify="left")
-        self.installers_note.pack(fill="x", pady=(9, 0))
-        self._show_installers_note()
+        row = tk.Frame(inner, bg=st.PANEL)
+        row.pack(fill="x", pady=(12, 0))
+        self.duplicates_switch = st.switch(row, "Duplikaty do kosza", self.duplicates_var, self._on_option,
+                                           bg=st.PANEL)
+        self.duplicates_switch.pack(side="left")
+        self.photos_switch = st.switch(row, "Zdjęcia: Rok/Miesiąc", self.photos_var, self._on_option,
+                                       bg=st.PANEL)
+        self.photos_switch.pack(side="left", padx=(28, 0))
+        self.rules_button = st.ghost_button(row, "Własne reguły", self.edit_rules, width=150, height=30, size=12,
+                                            bg=st.PANEL)
+        self.rules_button.pack(side="right")
+        self._show_rules_note()
+        self._paint_days()
 
     def _build_preview(self, parent: tk.Frame) -> None:
         section, self.preview_title = st.section_label(parent, "03", "PODGLĄD")
@@ -287,6 +440,8 @@ class App(ctk.CTk):
         bar.pack(side="bottom", fill="x", padx=30, pady=(16, 18))
         self.clean_button = st.primary_button(bar, "Posprzątaj", self.ask_clean)
         self.clean_button.pack(side="right")
+        self.undo_button = st.ghost_button(bar, "Cofnij", self.ask_undo, width=96, height=44, size=14)
+        self.undo_button.pack(side="right", padx=(0, 10))
 
         left = tk.Frame(bar, bg=st.BG)
         left.pack(side="left", fill="x", expand=True)
@@ -311,9 +466,9 @@ class App(ctk.CTk):
         self.version_label.bind("<Button-1>", lambda _e: self._check_updates(manual=True))
         self.version_label.bind("<Enter>", lambda _e: self.version_label.configure(fg=st.RED))
         self.version_label.bind("<Leave>", lambda _e: self.version_label.configure(fg=st.DIM))
-        st.label(inner, f"  ·  {MOD_LABEL}R odśwież  ·  {MOD_LABEL}O folder", 11, st.DIM,
-                 st.BG2, mono_font=True).pack(side="left")
-        st.label(inner, "usunięte pliki nie trafiają do kosza", 11, st.DIM, st.BG2,
+        st.label(inner, f"  ·  {MOD_LABEL}R odśwież  ·  {MOD_LABEL}O dodaj folder  ·  {MOD_LABEL}Z cofnij", 11,
+                 st.DIM, st.BG2, mono_font=True).pack(side="left")
+        st.label(inner, "nic nie znika na zawsze — wszystko trafia do kosza", 11, st.DIM, st.BG2,
                  mono_font=True).pack(side="right")
 
     # ---------- aktualizacje ----------
@@ -359,16 +514,36 @@ class App(ctk.CTk):
 
     # ---------- drobne elementy ----------
 
-    def _show_folder(self) -> None:
-        self.folder_label.configure(text=shorten(display_path(self.root_dir), 58))
+    def _show_folders(self) -> None:
+        self._clear(self.folder_rows)
+        self.remove_buttons = []
+        for root in self.roots:
+            row = tk.Frame(self.folder_rows, bg=st.PANEL)
+            row.pack(fill="x", pady=2)
+            if len(self.roots) > 1:
+                button = st.ghost_button(row, "×", lambda r=root: self.remove_folder(r), width=30, height=26,
+                                         size=13, bg=st.PANEL)
+                button.pack(side="right")
+                self.remove_buttons.append(button)
+            st.label(row, "▸", 12, st.RED, st.PANEL, mono_font=True).pack(side="left", padx=(0, 10))
+            st.label(row, shorten(display_path(root), 58), 14, st.TEXT, st.PANEL, mono_font=True,
+                     anchor="w").pack(side="left", fill="x")
 
-    def _show_installers_note(self) -> None:
-        if self.delete_var.get():
-            text = (f".dmg, .pkg, .exe, .msi… nieruszane od {self.days} dni, z folderu {INSTALLERS}. "
-                    "Bez kosza — nieodwracalnie.")
-        else:
-            text = f"Nic nie usuwam — instalatory tylko trafiają do folderu {INSTALLERS}."
-        self.installers_note.configure(text=text)
+    def _show_rules_note(self) -> None:
+        rules = self.settings.rule_list()
+        self.rules_button.configure(text=f"Własne reguły · {len(rules)}" if rules else "Własne reguły…")
+
+    def _save_settings(self) -> None:
+        self.settings.folders = [str(root) for root in self.roots]
+        self.settings.days = self.days
+        self.settings.delete_installers = bool(self.delete_var.get())
+        self.settings.duplicates = bool(self.duplicates_var.get())
+        self.settings.photos_by_date = bool(self.photos_var.get())
+        self.settings.save()
+
+    def _clean_options(self):
+        self._save_settings()
+        return self.settings.options()
 
     def _show_idle_status(self) -> None:
         self.status_dot.pack_forget()
@@ -383,9 +558,16 @@ class App(ctk.CTk):
 
     def _set_settings_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
-        self.change_button.configure(state=state, border_color=st.LINE2)
-        self.delete_switch.configure(state=state)
+        for button in (self.add_button, self.rules_button, *self.remove_buttons):
+            button.configure(state=state, border_color=st.LINE2)
+        for switch in (self.delete_switch, self.duplicates_switch, self.photos_switch):
+            switch.configure(state=state)
         self._paint_days(enabled)
+        self._update_undo_button()
+
+    def _update_undo_button(self) -> None:
+        enabled = not self.busy and self.watcher is None and self.history.last() is not None
+        self.undo_button.configure(state="normal" if enabled else "disabled", border_color=st.LINE2)
 
     def _paint_days(self, enabled: bool = True) -> None:
         active = enabled and bool(self.delete_var.get())
@@ -403,12 +585,16 @@ class App(ctk.CTk):
         if self.busy:
             return
         self._last_refresh = time.monotonic()
-        max_age = self.days if self.delete_var.get() else None
+        self._update_undo_button()
+        missing = [root for root in self.roots if not root.is_dir()]
+        if missing:
+            self._show_problem("Nie ma takiego folderu", f"{display_path(missing[0])} nie istnieje. "
+                               "Usuń go z listy albo dodaj inny przyciskiem „Dodaj folder…”.")
+            return
         try:
-            plan = make_plan(self.root_dir, max_age)
-        except (FileNotFoundError, NotADirectoryError):
-            self._show_problem("Nie ma takiego folderu", f"{display_path(self.root_dir)} nie istnieje. "
-                               "Wybierz inny folder przyciskiem „Zmień…”.")
+            plan = make_plan(self.roots, self._clean_options())
+        except (FileNotFoundError, NotADirectoryError) as error:
+            self._show_problem("Nie ma takiego folderu", str(error))
             return
         except PermissionError:
             hint = ("Zezwól w Ustawieniach systemowych → Prywatność i ochrona → Pliki i foldery."
@@ -459,13 +645,13 @@ class App(ctk.CTk):
         for category, number in plan.counts().items():
             self.chips.add(st.chip(self.chips, f"{category}/", number))
         if plan.removals:
-            self.chips.add(st.chip(self.chips, "usuń", len(plan.removals), red=True))
+            self.chips.add(st.chip(self.chips, "kosz", len(plan.removals), red=True))
         self.chips.pack(fill="x", pady=(12, 12))
         self.list.pack(fill="both", expand=True)
 
         rows = 0
         if plan.removals:
-            self._group(f"DO USUNIĘCIA · {human_size(plan.removal_bytes)}", len(plan.removals), danger=True)
+            self._group(f"DO KOSZA · {human_size(plan.removal_bytes)}", len(plan.removals), danger=True)
             for removal in plan.removals[:MAX_ROWS]:
                 self._removal_row(removal)
                 rows += 1
@@ -501,17 +687,26 @@ class App(ctk.CTk):
         st.label(texts, subtitle, 11, st.RED if danger else st.DIM, st.PANEL, mono_font=True,
                  anchor="w").pack(fill="x", pady=(2, 0))
 
+    def _where(self, root: Optional[Path]) -> str:
+        """Przy kilku folderach: z którego jest plik (np. „Desktop · ”)."""
+        return f"{root.name} · " if root is not None and len(self.roots) > 1 else ""
+
     def _move_row(self, move: Move) -> None:
-        target = f"→ {move.category}/"
+        folder = relative_folder(move.destination.parent, move.root) if move.root else move.category
+        target = f"{self._where(move.root)}→ {shorten(folder, 40)}/"
         if move.renamed:
             target += f"{shorten(move.destination.name, 30)}  · nazwa zajęta"
         self._row(badge(move.source), shorten(move.source.name, NAME_LIMIT), target, move.size)
 
     def _removal_row(self, removal: Removal) -> None:
-        where = f"z {INSTALLERS}/" if removal.path.parent.name == INSTALLERS else "leży luzem"
-        age = count(removal.age_days, "dzień", "dni", "dni")
-        self._row(badge(removal.path), shorten(removal.path.name, NAME_LIMIT),
-                  f"× usunę · {age} bez zmian · {where}", removal.size, danger=True)
+        if removal.reason == DUPLICATE and removal.original is not None:
+            what = f"× do kosza · kopia pliku {shorten(removal.original.name, 34)}"
+        else:
+            where = f"z {INSTALLERS}/" if removal.path.parent.name == INSTALLERS else "leży luzem"
+            age = count(removal.age_days, "dzień", "dni", "dni")
+            what = f"× do kosza · {age} bez zmian · {where}"
+        self._row(badge(removal.path), shorten(removal.path.name, NAME_LIMIT), self._where(removal.root) + what,
+                  removal.size, danger=True)
 
     def _show_empty(self) -> None:
         self.message.pack(fill="both", expand=True, pady=(12, 0))
@@ -522,9 +717,9 @@ class App(ctk.CTk):
         heading.pack(pady=(14, 6))
         st.label(heading, "Tu już jest porządek", 24, st.TEXT, st.PANEL, bold=True).pack(side="left")
         st.label(heading, ".", 24, st.RED, st.PANEL, bold=True).pack(side="left")
-        what = "do przeniesienia ani do usunięcia" if self.delete_var.get() else "do przeniesienia"
-        st.label(center, f"Nic {what} w {shorten(display_path(self.root_dir), 40)}.", 13, st.MUTED,
-                 st.PANEL).pack()
+        where = (shorten(display_path(self.roots[0]), 40) if len(self.roots) == 1
+                 else count(len(self.roots), "folderze", "folderach", "folderach"))
+        st.label(center, f"Nic do przeniesienia ani do kosza w {where}.", 13, st.MUTED, st.PANEL).pack()
 
     def _show_problem(self, title: str, text: str) -> None:
         self.plan = None
@@ -549,28 +744,36 @@ class App(ctk.CTk):
             folders = len(plan.counts())
             lines.append(("move", f"Przeniosę {files(len(plan.moves))} do "
                                   f"{count(folders, 'folderu', 'folderów', 'folderów')}."))
-        if plan.removals:
-            installers = count(len(plan.removals), "stary instalator", "stare instalatory", "starych instalatorów")
-            lines.append(("remove", f"Usunę {installers} · {human_size(plan.removal_bytes)}."))
+        if plan.installers:
+            installers = count(len(plan.installers), "stary instalator", "stare instalatory", "starych instalatorów")
+            size = human_size(sum(r.size for r in plan.installers))
+            lines.append(("remove", f"Wyrzucę do kosza {installers} · {size}."))
+        if plan.duplicates:
+            duplicates = count(len(plan.duplicates), "duplikat", "duplikaty", "duplikatów")
+            size = human_size(sum(r.size for r in plan.duplicates))
+            lines.append(("remove", f"Wyrzucę do kosza {duplicates} · {size}."))
         return lines
 
     def ask_clean(self) -> None:
         plan = self.plan
         if self.busy or plan is None or plan.is_empty:
             return
-        note = ("Usuniętych plików nie będzie w koszu. Pozostałe pliki tylko zmienią folder."
-                if plan.removals else "Pliki tylko zmienią folder — niczego nie usuwam.")
+        note = ("Pliki z kosza odzyskasz w każdej chwili, a przeniesienia cofniesz przyciskiem „Cofnij”."
+                if plan.removals else "Pliki tylko zmienią folder — przyciskiem „Cofnij” wrócą na miejsce.")
         if ConfirmDialog.ask(self, "Posprzątać teraz", self._summary_lines(plan), note, "Posprzątaj"):
             self._start_cleaning(plan)
 
-    def _start_cleaning(self, plan: Plan) -> None:
+    def _set_busy(self, text: str) -> None:
         self.busy = True
         self.stop_work.clear()
         self._set_settings_enabled(False)
         self.refresh_button.configure(state="disabled")
         self.watch_switch.configure(state="disabled")
-        self.clean_button.configure(state="disabled", text="Sprzątam…", fg_color=st.RED2)
+        self.clean_button.configure(state="disabled", text=text, fg_color=st.RED2)
         self._set_status("zaczynam…")
+
+    def _start_cleaning(self, plan: Plan) -> None:
+        self._set_busy("Sprzątam…")
 
         def progress(done: int, total: int, path: Path) -> None:
             self.events.put(("progress", done, total, path.name))
@@ -578,6 +781,8 @@ class App(ctk.CTk):
         def work() -> None:
             try:
                 outcome = apply_plan(plan, progress, self.stop_work)
+                if not self.history.add(Record.from_outcome(outcome)):
+                    log.error("Nie udało się zapisać dziennika — tego sprzątania nie cofniesz przyciskiem.")
             except Exception as error:  # nieprzewidziany błąd — okno pokaże komunikat
                 self.events.put(("failed", error))
                 return
@@ -586,7 +791,7 @@ class App(ctk.CTk):
         self.worker = threading.Thread(target=work, name="sprzatacz-clean", daemon=True)
         self.worker.start()
 
-    def _finish_cleaning(self, outcome: Optional[Outcome], error: Optional[BaseException] = None) -> None:
+    def _finish_cleaning(self, outcome, error: Optional[BaseException] = None) -> None:
         self.busy = False
         self.worker = None
         self.clean_button.configure(text="Posprzątaj")
@@ -597,12 +802,16 @@ class App(ctk.CTk):
             self._set_status("pilnuję w tle", dot=True)
         else:
             self._show_idle_status()
+        self._update_undo_button()
         if outcome is None:
             self._show_problem("Coś poszło nie tak", str(error))
             return
-        self._show_result(outcome)
+        if isinstance(outcome, UndoOutcome):
+            self._show_undo_result(outcome)
+        else:
+            self._show_result(outcome)
 
-    def _show_result(self, outcome: Outcome) -> None:
+    def _result_box(self, title: str) -> tk.Frame:
         self.plan = None
         self.showing_result = True
         self.preview_title.configure(text="WYNIK")
@@ -614,8 +823,28 @@ class App(ctk.CTk):
 
         heading = tk.Frame(box, bg=st.PANEL)
         heading.pack(anchor="w")
-        st.label(heading, "Gotowe", 30, st.TEXT, st.PANEL, bold=True).pack(side="left")
+        st.label(heading, title, 30, st.TEXT, st.PANEL, bold=True).pack(side="left")
         st.label(heading, ".", 30, st.RED, st.PANEL, bold=True).pack(side="left")
+        return box
+
+    def _result_buttons(self, box: tk.Frame, undo_button: bool) -> None:
+        buttons = tk.Frame(box, bg=st.PANEL)
+        buttons.pack(anchor="w", pady=(22, 0))
+        label = "Otwórz folder" if len(self.roots) == 1 else "Otwórz foldery"
+        st.ghost_button(buttons, label, self.open_folders, width=136, bg=st.PANEL).pack(side="left")
+        st.ghost_button(buttons, "Nowy podgląd", self.refresh, width=128, bg=st.PANEL).pack(side="left",
+                                                                                           padx=(10, 0))
+        if undo_button and self.history.last() is not None:
+            st.ghost_button(buttons, "Cofnij to sprzątanie", self.ask_undo, width=168,
+                            bg=st.PANEL).pack(side="left", padx=(10, 0))
+
+    def open_folders(self) -> None:
+        for root in self.roots:
+            if root.is_dir():
+                open_in_file_manager(root)
+
+    def _show_result(self, outcome: Outcome) -> None:
+        box = self._result_box("Gotowe")
 
         parts = []
         if outcome.moved:
@@ -623,8 +852,8 @@ class App(ctk.CTk):
             parts.append(f"Przeniesiono {files(len(outcome.moved))} do "
                          f"{count(folders, 'folderu', 'folderów', 'folderów')}.")
         if outcome.removed:
-            removed = count(len(outcome.removed), "stary instalator", "stare instalatory", "starych instalatorów")
-            parts.append(f"Usunięto {removed} — zwolniono {human_size(outcome.removed_bytes)}.")
+            parts.append(f"Do kosza trafiło {files(len(outcome.removed))} ({human_size(outcome.removed_bytes)}) "
+                         "— odzyskasz je stamtąd w każdej chwili.")
         if not parts:
             parts.append("Nic nie zostało zmienione.")
         st.label(box, " ".join(parts), 14, st.MUTED, st.PANEL, wraplength=560, justify="left",
@@ -635,7 +864,7 @@ class App(ctk.CTk):
         for category, number in outcome.counts().items():
             chips.add(st.chip(chips, f"{category}/", number, bg=st.PANEL))
         if outcome.removed:
-            chips.add(st.chip(chips, "usunięto", len(outcome.removed), red=True, bg=st.PANEL))
+            chips.add(st.chip(chips, "kosz", len(outcome.removed), red=True, bg=st.PANEL))
 
         if outcome.skipped or outcome.cancelled:
             path, reason = outcome.skipped[0] if outcome.skipped else (None, "")
@@ -646,33 +875,107 @@ class App(ctk.CTk):
             st.label(box, text, 12, st.ERROR, st.PANEL, wraplength=560, justify="left",
                      anchor="w").pack(fill="x", pady=(16, 0))
 
-        buttons = tk.Frame(box, bg=st.PANEL)
-        buttons.pack(anchor="w", pady=(22, 0))
-        st.ghost_button(buttons, "Otwórz folder", lambda: open_in_file_manager(self.root_dir), width=128,
-                        bg=st.PANEL).pack(side="left")
-        st.ghost_button(buttons, "Nowy podgląd", self.refresh, width=128, bg=st.PANEL).pack(side="left",
-                                                                                           padx=(10, 0))
+        self._result_buttons(box, undo_button=bool(outcome.moved or outcome.removed))
+
+    # ---------- cofanie ----------
+
+    def ask_undo(self) -> None:
+        if self.busy or self.watcher is not None:
+            return
+        record = self.history.last()
+        if record is None:
+            self._set_status("nie ma czego cofać")
+            return
+        lines = []
+        if record.moves:
+            lines.append(("undo", f"Przeniosę {files(len(record.moves))} z powrotem na miejsce."))
+        if record.created_dirs:
+            lines.append(("undo", "Usunę puste foldery, które wtedy powstały."))
+        if record.trashed:
+            waiting = plural(len(record.trashed), "jest", "są", "jest")
+            lines.append(("trash", f"{files(len(record.trashed))} {waiting} w koszu — przywrócisz je stamtąd."))
+        when = time.strftime("%d.%m, %H:%M", time.localtime(record.when))
+        note = f"Sprzątanie z {when}. Pliki, które od tamtej pory zmieniły miejsce, zostawię w spokoju."
+        if not ConfirmDialog.ask(self, "Cofnąć ostatnie sprzątanie", lines, note, "Cofnij"):
+            return
+        record = self.history.pop()
+        if record is None:
+            return
+        self._set_busy("Cofam…")
+
+        def progress(done: int, total: int, path: Path) -> None:
+            self.events.put(("progress", done, total, path.name))
+
+        def work() -> None:
+            try:
+                outcome = undo(record, progress)
+            except Exception as error:
+                self.events.put(("failed", error))
+                return
+            self.events.put(("done", outcome))
+
+        self.worker = threading.Thread(target=work, name="sprzatacz-undo", daemon=True)
+        self.worker.start()
+
+    def _show_undo_result(self, outcome: UndoOutcome) -> None:
+        box = self._result_box("Cofnięto")
+        restored = len(outcome.restored)
+        back = plural(restored, "wrócił", "wróciły", "wróciło")
+        parts = [f"{files(restored)} {back} na miejsce." if restored else "Żaden plik nie wrócił na miejsce."]
+        if outcome.renamed:
+            parts.append(f"{outcome.renamed} pod nową nazwą, bo stara była zajęta.")
+        if outcome.trashed:
+            waiting = plural(outcome.trashed, "czeka", "czekają", "czeka")
+            parts.append(f"{files(outcome.trashed)} {waiting} w koszu — przywróć je stamtąd, jeśli są potrzebne.")
+        st.label(box, " ".join(parts), 14, st.MUTED, st.PANEL, wraplength=560, justify="left",
+                 anchor="w").pack(fill="x", pady=(8, 0))
+        if outcome.skipped:
+            path, reason = outcome.skipped[0]
+            st.label(box, f"Pominięto {files(len(outcome.skipped))} (np. {shorten(path.name, 40)} — {reason}).",
+                     12, st.ERROR, st.PANEL, wraplength=560, justify="left", anchor="w").pack(fill="x", pady=(16, 0))
+        self._result_buttons(box, undo_button=False)
 
     # ---------- ustawienia ----------
 
-    def choose_folder(self) -> None:
+    def add_folder(self) -> None:
         if self.busy or self.watcher is not None:
             return
-        chosen = filedialog.askdirectory(parent=self, initialdir=str(self.root_dir), mustexist=True,
-                                         title="Wybierz folder do sprzątania")
-        if chosen:
-            self.root_dir = Path(chosen).expanduser().resolve()
-            self._show_folder()
-            self.refresh()
+        chosen = filedialog.askdirectory(parent=self, initialdir=str(self.roots[-1] if self.roots else Path.home()),
+                                         mustexist=True, title="Dodaj folder do sprzątania")
+        if not chosen:
+            return
+        root = Path(chosen).expanduser().resolve()
+        if root not in self.roots:
+            self.roots.append(root)
+            self._show_folders()
+        self.refresh()
+
+    def remove_folder(self, root: Path) -> None:
+        if self.busy or self.watcher is not None or len(self.roots) < 2:
+            return
+        self.roots.remove(root)
+        self._show_folders()
+        self.refresh()
+
+    def edit_rules(self) -> None:
+        if self.busy or self.watcher is not None:
+            return
+        rules = RulesDialog.ask(self, self.settings.rule_list())
+        if rules is None:
+            return
+        self.settings.set_rules(rules)
+        self._show_rules_note()
+        self.refresh()
 
     def _on_days(self, days: int) -> None:
         self.days = days
-        self._show_installers_note()
         self.refresh()
 
     def _on_delete_toggle(self) -> None:
         self._paint_days()
-        self._show_installers_note()
+        self.refresh()
+
+    def _on_option(self) -> None:
         self.refresh()
 
     # ---------- pilnowanie w tle ----------
@@ -692,13 +995,13 @@ class App(ctk.CTk):
         if not plan.is_empty:
             lines = self._summary_lines(plan)
             lines.append(("watch", "Potem każdy nowy plik od razu trafi do swojego folderu."))
-            note = "Najpierw porządek z podglądu, potem pilnowanie — dopóki to okno jest otwarte."
-            if plan.removals:
-                note += " Stare instalatory sprawdzam co godzinę; usuwam je bez kosza."
+            note = "Najpierw porządek z podglądu (da się go cofnąć), potem pilnowanie — dopóki to okno jest otwarte."
+            if plan.installers:
+                note += " Stare instalatory sprawdzam co godzinę i wyrzucam do kosza."
             if not ConfirmDialog.ask(self, "Pilnować w tle", lines, note, "Włącz pilnowanie"):
                 self.watch_var.set(False)
                 return
-        self.watcher = BackgroundWatcher(self.root_dir, self.days if self.delete_var.get() else None)
+        self.watcher = BackgroundWatcher(self.roots, self._clean_options(), history=self.history)
         self.watcher.start()
         self._set_settings_enabled(False)
         self._set_status("pilnuję w tle — ustawienia zmienisz po wyłączeniu", dot=True)
@@ -712,11 +1015,12 @@ class App(ctk.CTk):
         if not self.busy:
             self._set_settings_enabled(True)
             self._show_idle_status()
+            self.refresh(force=False)
 
     def _on_log(self, message: str) -> None:
         if self.watcher is None or self.busy or message.startswith("Obserwuję"):
             return
-        text = message.replace(" -> ", " → ").replace("Przeniesiono ", "")
+        text = message.replace(" -> ", " → ").replace("Przeniesiono ", "").replace("Do kosza: ", "kosz ← ")
         self._set_status(f"pilnuję · {time.strftime('%H:%M')}  {shorten(text, 52)}", dot=True)
         if self._refresh_job is None and not self.showing_result:
             self._refresh_job = self.after(800, self._quiet_refresh)
@@ -760,5 +1064,5 @@ class App(ctk.CTk):
 def run(folder: Optional[Path] = None) -> None:
     load_fonts()  # przed utworzeniem okna
     st.apply_theme()
-    app = App(folder or Path.home() / "Downloads")
+    app = App(folder)
     app.mainloop()

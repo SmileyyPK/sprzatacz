@@ -288,3 +288,13 @@ def sparkle(master: tk.Misc, size: int = 64, bg: str = PANEL) -> tk.Canvas:
     star(pixels * 0.42, pixels * 0.56, pixels * 0.40, RED_LINE)
     star(pixels * 0.82, pixels * 0.20, pixels * 0.16, LINE2)
     return canvas
+
+
+def entry(master: tk.Misc, placeholder: str, width: int = 200, bg: str = BG) -> ctk.CTkEntry:
+    """Pole tekstowe: ciemne, obrys `line-2`, po kliknięciu czerwony."""
+    field = ctk.CTkEntry(master, placeholder_text=placeholder, width=width, height=36, corner_radius=10,
+                         fg_color=BG, bg_color=bg, border_width=1, border_color=LINE2, text_color=TEXT,
+                         placeholder_text_color=DIM, font=ctk_font(13, mono_font=True))
+    field.bind("<FocusIn>", lambda _e: field.configure(border_color=RED), add="+")
+    field.bind("<FocusOut>", lambda _e: field.configure(border_color=LINE2), add="+")
+    return field

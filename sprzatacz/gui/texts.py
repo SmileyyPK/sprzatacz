@@ -63,3 +63,11 @@ def badge(path: Path) -> str:
     """Krótki napis do kwadracika przy pliku: rozszerzenie wielkimi literami (max 4 znaki)."""
     suffix = path.suffix.lstrip(".").upper()
     return suffix[:4] if suffix else "—"
+
+
+def relative_folder(folder: Path, root: Path) -> str:
+    """Folder docelowy względem sprzątanego folderu („Zdjecia/2026/12”) albo pełna ścieżka z ~."""
+    try:
+        return folder.relative_to(root).as_posix()
+    except ValueError:
+        return display_path(folder)
