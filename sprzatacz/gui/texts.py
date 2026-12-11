@@ -1,5 +1,7 @@
 """Teksty okna: odmiana liczebników, rozmiary plików, skracanie nazw i ścieżek.
 
+Same napisy (po angielsku i po polsku) są w sprzatacz/i18n.py.
+
 Bez tkintera — łatwo to przetestować.
 """
 
@@ -8,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Optional
+
+from ..i18n import get_language, tn
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -24,11 +28,12 @@ def count(n: int, one: str, few: str, many: str) -> str:
 
 
 def files(n: int) -> str:
-    return count(n, "plik", "pliki", "plików")
+    """„3 files” / „3 pliki” — w języku aplikacji."""
+    return tn("n.files", n)
 
 
 def human_size(size: int) -> str:
-    """Rozmiar po polsku, z przecinkiem: 820 KB, 12,4 MB, 1,2 GB."""
+    """Rozmiar: 820 KB, 12.4 MB (po angielsku) albo 12,4 MB (po polsku, z przecinkiem)."""
     value = float(size)
     for unit in ("B", "KB", "MB", "GB"):
         if value < 1000 or unit == "GB":
@@ -36,8 +41,12 @@ def human_size(size: int) -> str:
         value /= 1024
     if unit == "B":
         return f"{int(value)} B"
-    text = f"{value:.0f}" if value >= 100 else f"{value:.1f}".replace(".", ",")
-    return f"{text.replace(',0', '')} {unit}"
+    text = f"{value:.0f}" if value >= 100 else f"{value:.1f}"
+    if text.endswith(".0"):
+        text = text[:-2]
+    if get_language() == "pl":
+        text = text.replace(".", ",")
+    return f"{text} {unit}"
 
 
 def shorten(text: str, limit: int) -> str:

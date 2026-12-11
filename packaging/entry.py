@@ -11,7 +11,7 @@ import sys
 import traceback
 from pathlib import Path
 
-YES = ("t", "tak", "y", "yes")
+YES = ("t", "tak", "y", "yes")  # odpowiedzi „tak” po polsku i po angielsku
 
 
 def ensure_console(new: bool = False) -> None:
@@ -43,45 +43,47 @@ def interactive() -> None:
     from dataclasses import replace
 
     from sprzatacz.history import History, Record
+    from sprzatacz.i18n import set_language, t
     from sprzatacz.plan import apply_plan, make_plan
     from sprzatacz.settings import Settings
 
     logging.basicConfig(level=logging.INFO, format="   %(message)s", stream=sys.stdout)
+    settings = Settings.load()  # reguły, duplikaty, zdjęcia według daty i język jak w oknie aplikacji
+    set_language(settings.language)
     print("=" * 56)
-    print("  🧹 Sprzątacz – porządek w folderze Pobrane")
+    print(t("term.title"))
     print("=" * 56)
-    settings = Settings.load()  # reguły, duplikaty i zdjęcia według daty jak w oknie aplikacji
     default = Path.home() / "Downloads"
-    answer = ask(f"\nFolder do sprzątania [Enter = {default}]: ").strip('"').strip("'")
+    answer = ask(t("term.folder_prompt", default=default)).strip('"').strip("'")
     root = Path(answer).expanduser() if answer else default
     if not root.is_dir():
-        print(f"Folder nie istnieje: {root}")
+        print(t("cli.no_folder", path=root))
         return
-    days_text = ask("Po ilu dniach wyrzucać stare instalatory do kosza? [Enter = 30]: ")
+    days_text = ask(t("term.days_prompt"))
     days = int(days_text) if days_text.isdigit() else 30
     options = replace(settings.options(), max_age_days=days)
 
-    print("\nPodgląd – na razie niczego nie zmieniam:\n")
+    print(t("term.preview"))
     plan = make_plan(root, options)
     for move in plan.moves:
         print(f"   {move.source.name} -> {move.category}/")
     for removal in plan.removals:
-        print(f"   {removal.path.name} -> kosz")
+        print(t("term.to_trash", name=removal.path.name))
     if plan.is_empty:
-        print("\nNic do zrobienia – folder jest już w porządku ✨")
+        print(t("term.nothing"))
     else:
-        print(f"\nDo przeniesienia: {len(plan.moves)}, do kosza: {len(plan.removals)}")
-        if ask("Posprzątać teraz? [t/N]: ").lower() in YES:
+        print(t("term.summary", moves=len(plan.moves), removals=len(plan.removals)))
+        if ask(t("term.ask_clean")).lower() in YES:
             outcome = apply_plan(plan)
             History().add(Record.from_outcome(outcome))
-            print("\nGotowe! ✅  Cofnięcie: przycisk „Cofnij” w oknie albo `Sprzatacz --undo`.")
+            print(t("term.done"))
         else:
-            print("Anulowano – nic nie zostało zmienione.")
+            print(t("term.cancelled"))
 
-    if ask("\nPilnować porządku w tle, dopóki to okno jest otwarte? [t/N]: ").lower() in YES:
+    if ask(t("term.ask_watch")).lower() in YES:
         from sprzatacz.watcher import watch
 
-        print("Działam w tle. Zamknij okno albo wciśnij Ctrl+C, żeby zakończyć.")
+        print(t("term.watching"))
         watch(root, options)
 
 
@@ -130,7 +132,9 @@ if "--terminal" in args:
         interactive()
     except KeyboardInterrupt:
         pass
-    ask("\nWciśnij Enter, żeby zamknąć…")
+    from sprzatacz.i18n import t
+
+    ask(t("term.press_enter"))
 elif args:
     ensure_console()
     from sprzatacz.__main__ import main

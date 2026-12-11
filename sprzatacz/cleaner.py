@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Collection, Optional
 
 from .categories import CATEGORIES, INSTALLERS, PARTIAL_SUFFIXES, UNKNOWN, category_for
+from .i18n import t
 from .photos import date_folder
 from .rules import Rule, first_match
 from .trash import move_to_trash
@@ -92,7 +93,7 @@ def sort_file(path: Path, root: Path, dry_run: bool = False, options: Optional[O
         log.info("[dry-run] %s -> %s/", path.name, label)
         return unique_destination(folder / path.name)
     destination, _ = move_file(path, folder / path.name)
-    log.info("Przeniesiono %s -> %s/", path.name, label)
+    log.info(t("log.moved", name=path.name, target=label))
     return destination
 
 
@@ -138,9 +139,9 @@ def remove_old_installers(root: Path, max_age_days: int, dry_run: bool = False) 
     removed = 0
     for path in old_installers(root, max_age_days):
         if dry_run:
-            log.info("[dry-run] Do kosza: stary instalator %s", path.name)
+            log.info(t("log.dry_trash_installer", name=path.name))
         else:
             move_to_trash(path)
-            log.info("Do kosza: stary instalator %s", path.name)
+            log.info(t("log.trashed_installer", name=path.name))
         removed += 1
     return removed

@@ -16,6 +16,7 @@ from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from .cleaner import Options, remove_old_installers
+from .i18n import t
 from .plan import Plan, apply_plan, make_plan
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ def _log_plan(plan: Plan) -> None:
     for move in plan.moves:
         log.info("[dry-run] %s -> %s/", move.source.name, move.category)
     for removal in plan.removals:
-        log.info("[dry-run] Do kosza: %s", removal.path.name)
+        log.info(t("log.dry_trash", name=removal.path.name))
 
 
 class DownloadsHandler(FileSystemEventHandler):
@@ -76,7 +77,7 @@ class DownloadsHandler(FileSystemEventHandler):
         try:
             plan = make_plan(self.root, self.options, only=[path])
         except OSError as error:
-            log.error("Nie udało się sprawdzić %s: %s", path.name, error)
+            log.error(t("log.check_failed", name=path.name, error=error))
             return
         if self.dry_run:
             _log_plan(plan)
@@ -124,9 +125,9 @@ def watch(
     observer.start()
     where = ", ".join(str(root) for root in roots)
     if stop is None:
-        log.info("Obserwuję %s (Ctrl+C aby zakończyć)", where)
+        log.info(t("log.watching_ctrl_c", where=where))
     else:
-        log.info("Obserwuję %s", where)
+        log.info(t("log.watching", where=where))
 
     try:
         last_cleanup = time.monotonic()
@@ -140,10 +141,10 @@ def watch(
                     try:
                         remove_old_installers(root, options.max_age_days, dry_run)
                     except OSError as error:
-                        log.error("Nie udało się wyrzucić instalatorów z %s: %s", root, error)
+                        log.error(t("log.installers_failed", root=root, error=error))
                 last_cleanup = time.monotonic()
     except KeyboardInterrupt:
-        log.info("Kończę pracę.")
+        log.info(t("log.stopping"))
     finally:
         observer.stop()
         observer.join()
@@ -168,7 +169,7 @@ class BackgroundWatcher:
                   history=self.history)
         except Exception as error:  # np. folder zniknął — okno pokaże komunikat
             self.error = error
-            log.error("Pilnowanie przerwane: %s", error)
+            log.error(t("log.watch_stopped", error=error))
 
     def start(self) -> None:
         self._thread.start()

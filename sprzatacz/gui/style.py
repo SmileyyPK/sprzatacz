@@ -226,15 +226,17 @@ def switch(master: tk.Misc, text: str, variable: tk.Variable, command: Callable,
 class Segmented(ctk.CTkFrame):
     """Przełącznik w pigułce (jak wybór systemu na stronie): aktywny segment biały z czarnym tekstem."""
 
-    def __init__(self, master: tk.Misc, values: Sequence[int], value: int,
-                 command: Callable[[int], None], bg: str = PANEL) -> None:
+    def __init__(self, master: tk.Misc, values: Sequence, value,
+                 command: Callable, bg: str = PANEL, labels: Optional[dict] = None,
+                 button_width: int = 44) -> None:
         super().__init__(master, fg_color=BG, bg_color=bg, border_width=1, border_color=LINE2, corner_radius=17)
         self._value = value
         self._command = command
         self._enabled = True
-        self._buttons: dict[int, ctk.CTkButton] = {}
+        self._buttons: dict = {}
         for index, item in enumerate(values):
-            button = ctk.CTkButton(self, text=str(item), width=44, height=26, corner_radius=13, border_width=0,
+            text = str((labels or {}).get(item, item))
+            button = ctk.CTkButton(self, text=text, width=button_width, height=26, corner_radius=13, border_width=0,
                                    bg_color=BG, font=ctk_font(13, bold=True),
                                    command=lambda item=item: self._select(item))
             first, last = index == 0, index == len(values) - 1
@@ -242,14 +244,14 @@ class Segmented(ctk.CTkFrame):
             self._buttons[item] = button
         self._paint()
 
-    def get(self) -> int:
+    def get(self):
         return self._value
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
         self._paint()
 
-    def _select(self, item: int) -> None:
+    def _select(self, item) -> None:
         if not self._enabled or item == self._value:
             return
         self._value = item

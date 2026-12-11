@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .cleaner import unique_destination
+from .i18n import t
 from .plan import Outcome
 
 MAX_RECORDS = 20
@@ -138,7 +139,7 @@ def undo(record: Record, progress: Optional[Callable[[int, int, Path], None]] = 
         source, destination = Path(source_text), Path(destination_text)
         try:
             if not destination.is_file():
-                outcome.skipped.append((destination, "plik zniknął albo zmienił miejsce"))
+                outcome.skipped.append((destination, t("reason.moved_away")))
             else:
                 target = unique_destination(source)
                 if target != source:

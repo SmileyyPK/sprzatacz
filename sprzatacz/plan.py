@@ -18,6 +18,7 @@ from .categories import CATEGORIES, INSTALLERS, UNKNOWN, category_for
 from .cleaner import (Options, destination_for, files_to_sort, installer_cutoff, is_old_installer, move_file,
                       should_skip, unique_destination)
 from .duplicates import DuplicateFinder, same_content
+from .i18n import t
 from .trash import move_to_trash
 
 log = logging.getLogger("sprzatacz")
@@ -202,24 +203,24 @@ def _plan_root(plan: Plan, root: Path, only: Optional[list[Path]], taken: set[Pa
 
 def _reason(error: OSError) -> str:
     if isinstance(error, FileNotFoundError):
-        return "plik zniknął"
+        return t("reason.gone")
     if isinstance(error, PermissionError):
-        return "brak dostępu"
+        return t("reason.no_access")
     return error.strerror or str(error)
 
 
 def _still_valid(plan: Plan, removal: Removal) -> Optional[str]:
     """None, gdy plik nadal można wyrzucić; w przeciwnym razie powód pominięcia."""
     if not removal.path.exists():
-        return "plik zniknął"
+        return t("reason.gone")
     if removal.reason == DUPLICATE:
         if removal.original is None or not removal.original.is_file():
-            return "oryginał zniknął"
+            return t("reason.original_gone")
         if not same_content(removal.path, removal.original):
-            return "plik zmienił się od podglądu"
+            return t("reason.changed")
         return None
     if plan.cutoff is None or not is_old_installer(removal.path, plan.cutoff):
-        return "plik zmienił się od podglądu"
+        return t("reason.changed")
     return None
 
 
@@ -253,8 +254,8 @@ def apply_plan(
                 outcome.skipped.append((removal.path, problem))
             else:
                 move_to_trash(removal.path)
-                what = "duplikat" if removal.reason == DUPLICATE else "stary instalator"
-                log.info("Do kosza: %s %s", what, removal.path.name)
+                key = "log.trashed_duplicate" if removal.reason == DUPLICATE else "log.trashed_installer"
+                log.info(t(key, name=removal.path.name))
                 outcome.removed.append(removal)
         except OSError as error:
             outcome.skipped.append((removal.path, _reason(error)))
@@ -266,14 +267,14 @@ def apply_plan(
             return outcome
         try:
             if not move.source.is_file():
-                outcome.skipped.append((move.source, "plik zniknął"))
+                outcome.skipped.append((move.source, t("reason.gone")))
             elif should_skip(move.source):
-                outcome.skipped.append((move.source, "plik jest jeszcze pobierany"))
+                outcome.skipped.append((move.source, t("reason.downloading")))
             else:
                 destination, created = move_file(move.source, move.destination)
                 outcome.created_dirs.extend(created)
                 outcome.moved.append(replace(move, destination=destination))
-                log.info("Przeniesiono %s -> %s/", move.source.name, move.category)
+                log.info(t("log.moved", name=move.source.name, target=move.category))
         except OSError as error:
             outcome.skipped.append((move.source, _reason(error)))
         step(move.source)

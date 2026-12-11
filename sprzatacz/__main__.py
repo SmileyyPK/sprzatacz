@@ -7,7 +7,15 @@ import logging
 from pathlib import Path
 
 from .cleaner import Options
+from .i18n import set_language, t
 from .rules import RuleError, parse_rule
+
+
+def use_saved_language() -> None:
+    """Terminal speaks the language chosen in the window (English when nothing is saved)."""
+    from .settings import Settings
+
+    set_language(Settings.load().language)
 
 
 def rule_arg(text: str):
@@ -20,26 +28,25 @@ def rule_arg(text: str):
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="sprzatacz",
-        description="Porządkuje foldery (np. Pobrane i Pulpit): sortuje pliki według typu i własnych reguł, "
-                    "stare instalatory i duplikaty wyrzuca do kosza. Każde sprzątanie da się cofnąć (--undo).",
+        description=t("cli.description"),
     )
     parser.add_argument(
         "folders",
         nargs="*",
         type=Path,
         metavar="folder",
-        help="foldery do sprzątania (domyślnie ~/Downloads)",
+        help=t("cli.folders"),
     )
-    parser.add_argument("--days", type=int, default=30, help="po ilu dniach wyrzucać instalatory (domyślnie 30)")
-    parser.add_argument("--keep-installers", action="store_true", help="nie wyrzucaj starych instalatorów")
+    parser.add_argument("--days", type=int, default=30, help=t("cli.days"))
+    parser.add_argument("--keep-installers", action="store_true", help=t("cli.keep"))
     parser.add_argument("--duplicates", action="store_true",
-                        help="drugie kopie tych samych plików wyrzuć do kosza")
-    parser.add_argument("--photos-by-date", action="store_true", help="zdjęcia do Zdjecia/Rok/Miesiąc")
-    parser.add_argument("--rule", action="append", type=rule_arg, default=[], metavar="WZORZEC=FOLDER",
-                        help='własna reguła, np. --rule "faktura*.pdf=Dokumenty/Faktury" (można kilka)')
-    parser.add_argument("--watch", action="store_true", help="działaj w tle i sprzątaj na bieżąco")
-    parser.add_argument("--dry-run", action="store_true", help="tylko pokaż, co by się stało")
-    parser.add_argument("--undo", action="store_true", help="cofnij ostatnie sprzątanie")
+                        help=t("cli.duplicates"))
+    parser.add_argument("--photos-by-date", action="store_true", help=t("cli.photos"))
+    parser.add_argument("--rule", action="append", type=rule_arg, default=[], metavar=t("cli.rule_metavar"),
+                        help=t("cli.rule"))
+    parser.add_argument("--watch", action="store_true", help=t("cli.watch"))
+    parser.add_argument("--dry-run", action="store_true", help=t("cli.dry_run"))
+    parser.add_argument("--undo", action="store_true", help=t("cli.undo"))
     return parser.parse_args(argv)
 
 
@@ -58,17 +65,18 @@ def run_undo() -> None:
     history = History()
     record = history.pop()
     if record is None:
-        logging.info("Nie ma czego cofać.")
+        logging.info(t("cli.nothing_to_undo"))
         return
     outcome = undo(record)
-    logging.info("Cofnięto: %d plików wróciło na miejsce.", len(outcome.restored))
+    logging.info(t("cli.undone", n=len(outcome.restored)))
     for path, reason in outcome.skipped:
-        logging.info("Pominięto %s — %s", path.name, reason)
+        logging.info(t("cli.skipped", name=path.name, reason=reason))
     if outcome.trashed:
-        logging.info("%d plików jest w koszu — przywróć je z kosza, jeśli ich potrzebujesz.", outcome.trashed)
+        logging.info(t("cli.in_trash", n=outcome.trashed))
 
 
 def main(argv=None) -> None:
+    use_saved_language()
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     if args.undo:
@@ -78,7 +86,7 @@ def main(argv=None) -> None:
     roots = [folder.expanduser().resolve() for folder in (args.folders or [Path.home() / "Downloads"])]
     for root in roots:
         if not root.is_dir():
-            raise SystemExit(f"Folder nie istnieje: {root}")
+            raise SystemExit(t("cli.no_folder", path=root))
     options = options_from(args)
 
     from .history import History, Record
@@ -96,16 +104,15 @@ def main(argv=None) -> None:
         for move in plan.moves:
             logging.info("[dry-run] %s -> %s/", move.source.name, move.category)
         for removal in plan.removals:
-            logging.info("[dry-run] Do kosza: %s", removal.path.name)
-        logging.info("Podgląd: do przeniesienia %d, do kosza %d.", len(plan.moves), len(plan.removals))
+            logging.info(t("log.dry_trash", name=removal.path.name))
+        logging.info(t("cli.preview", moves=len(plan.moves), removals=len(plan.removals)))
         return
 
     outcome = apply_plan(plan)
     History().add(Record.from_outcome(outcome))
     for path, reason in outcome.skipped:
-        logging.info("Pominięto %s — %s", path.name, reason)
-    logging.info("Gotowe: przeniesiono %d, do kosza %d. Cofnięcie: python -m sprzatacz --undo",
-                 len(outcome.moved), len(outcome.removed))
+        logging.info(t("cli.skipped", name=path.name, reason=reason))
+    logging.info(t("cli.done", moved=len(outcome.moved), removed=len(outcome.removed)))
 
 
 if __name__ == "__main__":

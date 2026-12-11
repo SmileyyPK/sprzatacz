@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Iterable, Optional
 
+from .i18n import t
+
 ARROWS = ("→", "->", "=")
 GLOB_CHARS = set("*?[")
 
@@ -64,17 +66,17 @@ class Rule:
 
 
 def make_rule(pattern: str, target: str) -> Rule:
-    """Sprawdza i porządkuje regułę; zgłasza RuleError z opisem po polsku."""
+    """Sprawdza i porządkuje regułę; zgłasza RuleError z opisem w języku aplikacji."""
     pattern = pattern.strip()
     target = _clean_target(target)
     if not pattern or pattern in ("*", "*.*"):
-        raise RuleError("Podaj wzorzec nazwy, np. faktura*.pdf albo .stl")
+        raise RuleError(t("rule.need_pattern"))
     if "/" in pattern or "\\" in pattern:
-        raise RuleError("Wzorzec to sama nazwa pliku, bez ukośników")
+        raise RuleError(t("rule.no_slashes"))
     if not target:
-        raise RuleError("Podaj folder docelowy, np. Dokumenty/Faktury")
+        raise RuleError(t("rule.need_target"))
     if ".." in PurePath(target).parts:
-        raise RuleError("Folder docelowy nie może zawierać „..”")
+        raise RuleError(t("rule.no_dotdot"))
     return Rule(pattern, target)
 
 
@@ -84,7 +86,7 @@ def parse_rule(text: str) -> Rule:
         if arrow in text:
             pattern, target = text.split(arrow, 1)
             return make_rule(pattern, target)
-    raise RuleError("Zapisz regułę jako: wzorzec → folder, np. faktura*.pdf → Dokumenty/Faktury")
+    raise RuleError(t("rule.format"))
 
 
 def first_match(rules: Iterable[Rule], name: str) -> Optional[Rule]:
