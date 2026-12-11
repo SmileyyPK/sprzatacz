@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SmileyyPK/sprzatacz/releases/latest"><img src="https://img.shields.io/github/v/release/SmileyyPK/sprzatacz?label=release&color=ff2a3d" alt="Latest release"></a>
+  <a href="https://github.com/SmileyyPK/Sprzatacz/releases/latest"><img src="https://img.shields.io/github/v/release/SmileyyPK/Sprzatacz?label=release&color=ff2a3d" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%2B%20Intel-111?logo=apple" alt="macOS">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/watchdog-background%20mode-4CAF50" alt="watchdog">
   <img src="https://img.shields.io/badge/send2trash-trash-ff2a3d" alt="send2trash">
   <img src="https://img.shields.io/badge/internet-not%20needed-2ea043" alt="Works offline">
-  <a href="https://github.com/SmileyyPK/sprzatacz/actions/workflows/tests.yml"><img src="https://github.com/SmileyyPK/sprzatacz/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/SmileyyPK/Sprzatacz/actions/workflows/tests.yml"><img src="https://github.com/SmileyyPK/Sprzatacz/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
@@ -102,14 +102,14 @@ The list of categories is easy to change in [`sprzatacz/categories.py`](sprzatac
 
 ## 📥 Download
 
-Ready-made versions, no Python needed, are in [Releases](https://github.com/SmileyyPK/sprzatacz/releases/latest)
+Ready-made versions, no Python needed, are in [Releases](https://github.com/SmileyyPK/Sprzatacz/releases/latest)
 and on [smileyypk.github.io](https://smileyypk.github.io):
 
 | System | File |
 |---|---|
-| macOS – Apple Silicon (M1 and newer) | [Sprzatacz-macOS-AppleSilicon.zip](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-macOS-AppleSilicon.zip) |
-| macOS – Intel | [Sprzatacz-macOS-Intel.zip](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-macOS-Intel.zip) |
-| Windows 10 and 11 | [Sprzatacz-Windows.exe](https://github.com/SmileyyPK/sprzatacz/releases/latest/download/Sprzatacz-Windows.exe) |
+| macOS – Apple Silicon (M1 and newer) | [Sprzatacz-macOS-AppleSilicon.zip](https://github.com/SmileyyPK/Sprzatacz/releases/latest/download/Sprzatacz-macOS-AppleSilicon.zip) |
+| macOS – Intel | [Sprzatacz-macOS-Intel.zip](https://github.com/SmileyyPK/Sprzatacz/releases/latest/download/Sprzatacz-macOS-Intel.zip) |
+| Windows 10 and 11 | [Sprzatacz-Windows.exe](https://github.com/SmileyyPK/Sprzatacz/releases/latest/download/Sprzatacz-Windows.exe) |
 
 ## First launch
 
@@ -252,8 +252,8 @@ or `Sprzatacz-Windows.exe --dry-run`), and `--terminal` starts the terminal mode
 **Requirements:** Python 3.9+ with Tk.
 
 ```bash
-git clone https://github.com/SmileyyPK/sprzatacz.git
-cd sprzatacz
+git clone https://github.com/SmileyyPK/Sprzatacz.git
+cd Sprzatacz
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m sprzatacz.gui                              # the window
