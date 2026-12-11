@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from sprzatacz.gui.texts import badge, display_path, files, human_size, plural, shorten
+from sprzatacz.i18n import set_language
 
 
 class TextsTest(unittest.TestCase):
@@ -11,12 +12,25 @@ class TextsTest(unittest.TestCase):
         self.assertEqual([plural(n, *forms) for n in (0, 1, 2, 4, 5, 12, 14, 21, 22, 25, 102, 112)],
                          ["plików", "plik", "pliki", "pliki", "plików", "plików", "plików", "plików", "pliki",
                           "plików", "pliki", "plików"])
-        self.assertEqual(files(3), "3 pliki")
+        self.assertEqual(files(1), "1 file")
+        self.assertEqual(files(3), "3 files")
+        set_language("pl")
+        try:
+            self.assertEqual(files(3), "3 pliki")
+            self.assertEqual(files(5), "5 plików")
+        finally:
+            set_language("en")
 
     def test_human_size(self) -> None:
         self.assertEqual(human_size(512), "512 B")
         self.assertEqual(human_size(820 * 1024), "820 KB")
-        self.assertEqual(human_size(int(12.4 * 1024 * 1024)), "12,4 MB")
+        self.assertEqual(human_size(int(12.4 * 1024 * 1024)), "12.4 MB")
+        set_language("pl")
+        try:
+            self.assertEqual(human_size(int(12.4 * 1024 * 1024)), "12,4 MB")
+            self.assertEqual(human_size(1024 * 1024), "1 MB")
+        finally:
+            set_language("en")
         self.assertEqual(human_size(1024 * 1024), "1 MB")
         self.assertEqual(human_size(3 * 1024 ** 3), "3 GB")
 

@@ -138,7 +138,7 @@ class PlanTest(unittest.TestCase):
         progress = []
         outcome = apply_plan(plan, progress=lambda done, total, path: progress.append((done, total)))
         self.assertEqual([m.source.name for m in outcome.moved], ["zostanie.pdf"])
-        self.assertEqual(sorted(reason for _, reason in outcome.skipped), ["plik zniknął", "plik zniknął"])
+        self.assertEqual(sorted(reason for _, reason in outcome.skipped), ["file is gone", "file is gone"])
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
 
     def test_apply_can_be_stopped(self) -> None:

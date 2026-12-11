@@ -173,7 +173,7 @@ class DuplicatesTest(Base):
         copy.write_text("TREŚĆ", encoding="utf-8")  # ten sam rozmiar, inna treść
         outcome = apply_plan(plan)
         self.assertEqual(self.trash.items, [])
-        self.assertEqual(outcome.skipped, [(copy, "plik zmienił się od podglądu")])
+        self.assertEqual(outcome.skipped, [(copy, "file changed since the preview")])
         self.assertTrue(copy.exists())
 
 
