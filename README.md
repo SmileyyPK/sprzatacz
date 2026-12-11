@@ -190,6 +190,10 @@ The window remembers folders, rules, custom rules and the language in `settings.
 - The `--terminal` mode and the command line use the same language; `--terminal` also uses the same custom rules,
   duplicates and photos-by-date options as the window.
 
+**Started from [SmileyyHub](https://github.com/SmileyyPK/SmileyyHub).** The hub passes `--language en|pl`
+(saved like the **Language** switch) and, for **Open full settings**, `--settings`: the window opens and the
+**02 Rules** card flashes red. `--settings` always opens the window, never a cleanup.
+
 ## Command line (advanced)
 
 ```bash
