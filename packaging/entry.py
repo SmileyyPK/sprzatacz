@@ -126,6 +126,11 @@ args = [arg for arg in sys.argv[1:] if not arg.startswith("-psn_")]
 if os.environ.get("SMOKE_TEST"):
     smoke_test()
 
+from sprzatacz.gui import apply_hub_args  # noqa: E402
+
+hub = apply_hub_args(args)  # SmileyyHub: --language zapisany, --settings otwiera okno
+args = hub.rest
+
 if "--terminal" in args:
     ensure_console(new=True)
     try:
@@ -135,7 +140,7 @@ if "--terminal" in args:
     from sprzatacz.i18n import t
 
     ask(t("term.press_enter"))
-elif args:
+elif args and not hub.settings:
     ensure_console()
     from sprzatacz.__main__ import main
 
@@ -144,4 +149,4 @@ elif args:
 else:
     from sprzatacz.gui import run
 
-    run()
+    run(open_settings=hub.settings)

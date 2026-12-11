@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
 from pathlib import Path
 
 from .cleaner import Options
@@ -76,8 +77,16 @@ def run_undo() -> None:
 
 
 def main(argv=None) -> None:
+    from .gui import apply_hub_args
+
+    hub = apply_hub_args(sys.argv[1:] if argv is None else list(argv))  # SmileyyHub: --settings, --language
+    if hub.settings:  # ustawienia są w oknie
+        from .gui import run
+
+        run(open_settings=True)
+        return
     use_saved_language()
-    args = parse_args(argv)
+    args = parse_args(hub.rest)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     if args.undo:
         run_undo()

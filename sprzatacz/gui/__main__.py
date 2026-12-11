@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 
-from . import run
+from . import apply_hub_args, run
 
-run(Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+hub = apply_hub_args(sys.argv[1:])  # SmileyyHub: --settings, --language en|pl
+run(Path(hub.rest[0]) if hub.rest else None, open_settings=hub.settings)

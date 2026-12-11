@@ -391,6 +391,7 @@ class App(ctk.CTk):
         section, _ = st.section_label(parent, "02", t("section.rules"))
         section.pack(fill="x")
         box = st.card(parent)
+        self.options_card = box  # SmileyyHub --settings: tę kartę podświetlamy
         box.pack(fill="x", pady=(10, 18))
         inner = tk.Frame(box, bg=st.PANEL)
         inner.pack(fill="x", padx=18, pady=13)
@@ -977,6 +978,22 @@ class App(ctk.CTk):
     def _on_option(self) -> None:
         self.refresh()
 
+    # ---------- SmileyyHub: --settings ----------
+
+    def show_settings(self) -> None:
+        """Ustawienia (instalatory, duplikaty, zdjęcia, reguły, język) są w karcie 02: pokazujemy okno
+        i na chwilę podświetlamy tę kartę."""
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self._blink_settings(6)
+
+    def _blink_settings(self, left: int) -> None:
+        if self.options_card.winfo_exists():
+            self.options_card.configure(border_color=st.RED if left % 2 == 0 and left > 0 else st.LINE)
+        if left > 0:
+            self.after(260, lambda: self._blink_settings(left - 1))
+
     def change_language(self, language: str) -> None:
         """Przełącza język i od razu buduje okno od nowa (ustawienia zapisuje refresh())."""
         if self.busy or self.watcher is not None:
@@ -1082,8 +1099,10 @@ class App(ctk.CTk):
         self.destroy()
 
 
-def run(folder: Optional[Path] = None) -> None:
+def run(folder: Optional[Path] = None, open_settings: bool = False) -> None:
     load_fonts()  # przed utworzeniem okna
     st.apply_theme()
     app = App(folder)
+    if open_settings:
+        app.after(400, app.show_settings)
     app.mainloop()
