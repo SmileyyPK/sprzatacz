@@ -1,4 +1,4 @@
-"""Ustawienia okna w pliku JSON: foldery, instalatory, duplikaty, zdjęcia według daty, reguły.
+"""Ustawienia okna w pliku JSON: foldery, instalatory, duplikaty, zdjęcia według daty, reguły, język.
 
 macOS:   ~/Library/Application Support/Sprzatacz/settings.json
 Windows: %APPDATA%\\Sprzatacz\\settings.json
@@ -15,6 +15,7 @@ from typing import Optional
 
 from . import APP_NAME
 from .cleaner import Options
+from .i18n import DEFAULT as DEFAULT_LANGUAGE, normalize as normalize_language
 from .rules import Rule, RuleError, make_rule
 
 DAY_CHOICES = (7, 14, 30, 90)
@@ -43,6 +44,7 @@ class Settings:
     duplicates: bool = True
     photos_by_date: bool = False
     rules: list = field(default_factory=list)  # [[wzorzec, folder], …]
+    language: str = DEFAULT_LANGUAGE  # "en" (domyślnie) albo "pl"; bez klucza w pliku: angielski
 
     def folder_paths(self) -> list[Path]:
         return [Path(folder).expanduser() for folder in self.folders]
@@ -87,6 +89,7 @@ class Settings:
         if settings.days not in DAY_CHOICES:
             settings.days = 30
         settings.set_rules(settings.rule_list())
+        settings.language = normalize_language(settings.language)
         return settings
 
     def save(self, path: Optional[Path] = None) -> None:
